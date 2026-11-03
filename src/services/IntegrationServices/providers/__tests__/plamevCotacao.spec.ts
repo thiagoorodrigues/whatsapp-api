@@ -96,8 +96,90 @@ describe("simularCotacao", () => {
         { nome: "Mensalidade Plano ADVANCE Pet Thor", valor: 149.99 },
         { nome: "Desconto recorrente pagamento cartão de crédito Pet (Thor)", valor: -10 }
       ],
-      pets: [{ nome: "Thor", plano: "ADVANCE", valor: 149.99 }]
+      pets: [{ nome: "Thor", plano: "ADVANCE", valor: 149.99 }],
+      campanha: null,
+      periodos: null
     });
+  });
+
+  // ComposicaoCampanha real (produção, 2026-11-03), Advance MG no cartão.
+  const linha = (Periodo: string, DescontoPet: string, Total: string, desconto: string) => ({
+    Periodo,
+    ValorBase: "149.99",
+    Total,
+    Detalhes: [
+      { Descricao: "Valor do plano", Tipo: "Valor", Valor: "149.99" },
+      { Descricao: "Desconto cartão de crédito", Tipo: "Desconto", Valor: "10.00" },
+      ...(DescontoPet !== "0.00" ? [{ Descricao: "Desconto 2° Pet (Mia)", Tipo: "Desconto", Valor: DescontoPet }] : []),
+      { Descricao: "Desconto Advance 119,99", Tipo: "Desconto", Valor: desconto }
+    ]
+  });
+  const doisPets = (tabela: any[]) => ({
+    ...resposta,
+    ValorAdesao: 136.462702,
+    ValorTotalMensalidade: 272.98,
+    ValorMensalidade: 299.98,
+    // Sem o desconto da campanha nas demais parcelas.
+    ComposicaoMensalidade: [{ Nome: "Mensalidade", Valor: "272.98" }],
+    ComposicaoCampanha: { NomeCampanha: "ADVANCE 50%", TotalAdesao: "136.46", Tabela: tabela }
+  });
+
+  it("with a campaign, takes each period from ComposicaoCampanha and the monthly fee from the last one", async () => {
+    const r = await simularCotacao(
+      jest.fn(async () =>
+        doisPets([
+          { PetNome: "Thor", TotalAdesao: "69.98", Linhas: [linha("1ª Fatura (Adesão)", "0.00", "69.98", "70.01"), linha("Demais Faturas", "0.00", "90.00", "49.99")] },
+          { PetNome: "Mia", TotalAdesao: "66.48", Linhas: [linha("1ª Fatura (Adesão)", "7.00", "66.48", "66.51"), linha("Demais Faturas", "7.00", "85.50", "47.49")] }
+        ])
+      ),
+      { estadoId: "mg", formaPagamento: "cartao", pets: [pet, { ...pet, nome: "Mia", especie: "gato" }] }
+    );
+    expect(r).toMatchObject({ primeiraFatura: 136.46, mensalidade: 175.5, mesmoValor: false, semDesconto: 299.98 });
+    expect(r.periodos).toEqual([
+      { periodo: "1ª Fatura (Adesão)", valor: 136.46 },
+      { periodo: "Demais Faturas", valor: 175.5 }
+    ]);
+    expect(r.campanha?.nome).toBe("ADVANCE 50%");
+    expect(r.campanha?.pets[1]).toEqual({
+      nome: "Mia",
+      primeiraFatura: 66.48,
+      periodos: [
+        {
+          periodo: "1ª Fatura (Adesão)",
+          valorBase: 149.99,
+          total: 66.48,
+          detalhes: [
+            { nome: "Valor do plano", valor: 149.99 },
+            { nome: "Desconto cartão de crédito", valor: -10 },
+            { nome: "Desconto 2° Pet (Mia)", valor: -7 },
+            { nome: "Desconto Advance 119,99", valor: -66.51 }
+          ]
+        },
+        expect.objectContaining({ periodo: "Demais Faturas", total: 85.5 })
+      ]
+    });
+  });
+
+  it("one period for every invoice is the same value every month", async () => {
+    const r = await simularCotacao(
+      jest.fn(async () => ({ ...doisPets([{ PetNome: "Thor", TotalAdesao: "119.99", Linhas: [linha("Todas as Faturas", "0.00", "119.99", "20.00")] }]), ValorAdesao: 119.985 })),
+      { estadoId: "mg", formaPagamento: "cartao", pets: [pet] }
+    );
+    expect(r).toMatchObject({ primeiraFatura: 119.99, mensalidade: 119.99, mesmoValor: true, periodos: [{ periodo: "Todas as Faturas", valor: 119.99 }] });
+  });
+
+  it("does not add up periods when the pets have different ranges", async () => {
+    const r = await simularCotacao(
+      jest.fn(async () =>
+        doisPets([
+          { PetNome: "Thor", TotalAdesao: "69.98", Linhas: [linha("1ª Fatura (Adesão)", "0.00", "69.98", "70.01"), linha("Demais Faturas", "0.00", "90.00", "49.99")] },
+          { PetNome: "Mia", TotalAdesao: "113.99", Linhas: [linha("Todas as Faturas", "7.00", "113.99", "19.00")] }
+        ])
+      ),
+      { estadoId: "mg", formaPagamento: "cartao", pets: [pet, { ...pet, nome: "Mia" }] }
+    );
+    expect(r.periodos).toBeNull();
+    expect(r).toMatchObject({ primeiraFatura: 136.46, mensalidade: 203.99, mesmoValor: false });
   });
 
   it("includes a monthly campaign discount in the monthly fee, like the site ValorComDesconto", async () => {

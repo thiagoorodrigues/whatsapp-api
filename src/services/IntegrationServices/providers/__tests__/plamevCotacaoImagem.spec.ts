@@ -28,6 +28,18 @@ describe("cotação image", () => {
     expect(svg).not.toContain("de R$ 299,98");
   });
 
+  it("lists every range of a campaign with installment ranges", () => {
+    const periodos = [
+      { periodo: "1ª Fatura (Adesão)", valor: 69.98 },
+      { periodo: "2ª a 6ª Fatura", valor: 80 },
+      { periodo: "Demais Faturas", valor: 90 }
+    ];
+    const { svg } = montarSvgCotacao({ ...cotacao, primeiraFatura: 69.98, mensalidade: 90, mesmoValor: false, periodos });
+    ["1ª fatura (adesão)", "R$ 69,98", "2ª a 6ª Fatura: R$ 80,00/mês", "Demais Faturas: R$ 90,00/mês"].forEach(t => expect(svg).toContain(t));
+    expect(svg).not.toContain("Mensalidade:");
+    expect(cotacaoDaTela({ ...cotacao, periodos: [...periodos, { periodo: "", valor: 1 }, { periodo: "x", valor: "abc" }] }).periodos).toEqual(periodos);
+  });
+
   it("keeps only known fields from the browser and renders a PNG", () => {
     const c = cotacaoDaTela({ ...cotacao, formaPagamento: "boleto", campanha: "segredo", pets: [{ nome: "Rex", especie: "x", plano: "Slim" }], fidelidadeAte: "amanhã" });
     expect(c).not.toHaveProperty("campanha");

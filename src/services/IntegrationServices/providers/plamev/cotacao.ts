@@ -56,6 +56,21 @@ export interface Lancamento {
 // ComposicaoMensalidade (como o Cartao/Boleto.Composicao.ValorComDesconto de
 // Coberturas/BuscarCoberturasComPreco) e a 1ª fatura é o ValorAdesao ("Total
 // Adesão" na página de pagamento).
+// Uma faixa de faturas da campanha (ComposicaoCampanha.Tabela[].Linhas[]):
+// "1ª Fatura (Adesão)", "Demais Faturas", "Todas as Faturas" ou faixas de
+// parcelas. O total já vem com todos os descontos.
+export interface PeriodoCampanha {
+  periodo: string;
+  valorBase: number | null;
+  total: number | null;
+  detalhes: Lancamento[]; // descontos negativos
+}
+
+export interface CampanhaCotacao {
+  nome: string | null;
+  pets: { nome: string; primeiraFatura: number | null; periodos: PeriodoCampanha[] }[];
+}
+
 export interface ResultadoCotacao {
   formaPagamento: "cartao" | "boleto";
   primeiraFatura: number | null;
@@ -68,6 +83,11 @@ export interface ResultadoCotacao {
   composicaoPrimeiraFatura: Lancamento[];
   composicaoMensalidade: Lancamento[];
   pets: { nome: string; plano: string | null; valor: number | null }[];
+  // Só com campanha: o que se paga em cada período, por pet. Nesse caso a
+  // ComposicaoMensalidade da Plamev vem sem o desconto da campanha.
+  campanha: CampanhaCotacao | null;
+  // Os períodos somados de todos os pets, quando todos têm as mesmas faixas.
+  periodos: { periodo: string; valor: number }[] | null;
 }
 
 export const MAX_PETS = 5;
@@ -166,6 +186,37 @@ const somaLancamentos = (raw: unknown): number | null => {
   return valores.length ? Math.round(valores.reduce((a, b) => a + b, 0) * 100) / 100 : null;
 };
 
+const campanhaDaResposta = (raw: unknown): CampanhaCotacao | null => {
+  const c: Raw = raw && typeof raw === "object" ? (raw as Raw) : {};
+  const pets = asList(c.Tabela).map(p => ({
+    nome: text(p.PetNome),
+    primeiraFatura: money(p.TotalAdesao),
+    periodos: asList(p.Linhas)
+      .map(l => ({
+        periodo: text(l.Periodo),
+        valorBase: money(l.ValorBase),
+        total: money(l.Total),
+        detalhes: asList(l.Detalhes)
+          .map(d => ({ nome: text(d.Descricao).replace(/\s+/g, " "), valor: (text(d.Tipo) === "Desconto" ? -1 : 1) * (money(d.Valor) ?? 0) }))
+          .filter(d => d.nome && d.valor !== 0)
+      }))
+      .filter(l => l.periodo)
+  }));
+  if (!pets.some(p => p.periodos.length)) return null;
+  return { nome: text(c.NomeCampanha) || null, pets };
+};
+
+const soma = (valores: (number | null)[]): number | null =>
+  valores.every(v => v !== null) ? Math.round((valores as number[]).reduce((a, b) => a + b, 0) * 100) / 100 : null;
+
+// Soma período a período só quando todos os pets têm as mesmas faixas.
+const periodosSomados = (c: CampanhaCotacao): { periodo: string; valor: number }[] | null => {
+  const faixas = c.pets.map(p => p.periodos.map(l => l.periodo).join("|"));
+  if (!faixas[0] || faixas.some(f => f !== faixas[0])) return null;
+  const out = c.pets[0].periodos.map((l, i) => ({ periodo: l.periodo, valor: soma(c.pets.map(p => p.periodos[i].total)) }));
+  return out.every(l => l.valor !== null) ? (out as { periodo: string; valor: number }[]) : null;
+};
+
 export const simularCotacao = async (post: PlamevPoster, pedido: PedidoCotacao): Promise<ResultadoCotacao> => {
   if (!text(pedido?.estadoId)) throw invalido("Escolha o estado do cliente.");
   const forma = pedido.formaPagamento === "boleto" ? "boleto" : "cartao";
@@ -185,17 +236,25 @@ export const simularCotacao = async (post: PlamevPoster, pedido: PedidoCotacao):
 
   const r: Raw = ((await post("Cotacoes/SimulaCotacaoPet", body)) || {}) as Raw;
 
+  const campanha = campanhaDaResposta(r.ComposicaoCampanha);
+  const periodos = campanha && periodosSomados(campanha);
+  // Com campanha, a mensalidade é a última faixa de cada pet (a que fica
+  // valendo); sem ela, a soma da ComposicaoMensalidade, como no checkout do site.
+  const mensalidadeCampanha = campanha && soma(campanha.pets.map(p => p.periodos[p.periodos.length - 1]?.total ?? null));
   const primeiraFatura = money(r.ValorAdesao);
-  const mensalidade = somaLancamentos(r.ComposicaoMensalidade) ?? money(r.ValorTotalMensalidade);
+  const mensalidade = mensalidadeCampanha ?? somaLancamentos(r.ComposicaoMensalidade) ?? money(r.ValorTotalMensalidade);
+  const umaFaixa = periodos ? periodos.length === 1 : null;
   return {
     formaPagamento: forma,
     primeiraFatura,
     mensalidade,
-    mesmoValor: primeiraFatura === null || mensalidade === null || Math.abs(primeiraFatura - mensalidade) < 0.01,
+    mesmoValor: umaFaixa ?? (primeiraFatura === null || mensalidade === null || Math.abs(primeiraFatura - mensalidade) < 0.01),
     semDesconto: money(r.ValorMensalidade),
     fidelidadeAte: text(r.DataFidelidade) || null,
     composicaoPrimeiraFatura: lancamentos(r.ComposicaoAdesao),
     composicaoMensalidade: lancamentos(r.ComposicaoMensalidade),
-    pets: asList(r.Pets).map(p => ({ nome: text(p.Nome), plano: text(p.Planos?.Nome) || null, valor: money(p.ValorUnitario) }))
+    pets: asList(r.Pets).map(p => ({ nome: text(p.Nome), plano: text(p.Planos?.Nome) || null, valor: money(p.ValorUnitario) })),
+    campanha,
+    periodos
   };
 };

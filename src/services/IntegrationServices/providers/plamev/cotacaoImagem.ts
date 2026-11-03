@@ -14,6 +14,8 @@ export interface CotacaoParaCliente {
   mesmoValor: boolean;
   semDesconto: number | null; // mensalidade cheia
   fidelidadeAte: string | null; // YYYY-MM-DD
+  // Campanha com faixas de parcelas: o valor de cada período, todos os pets.
+  periodos?: { periodo: string; valor: number }[] | null;
 }
 
 const dataBr = (v: string | null): string | null => {
@@ -65,7 +67,13 @@ export const montarSvgCotacao = (c: CotacaoParaCliente): { svg: string; height: 
       )}</text>`
     );
     y += 64 + 20;
-    if (!c.mesmoValor && c.mensalidade) {
+    const faixas = c.periodos && c.periodos.length > 2 ? c.periodos.slice(1) : null;
+    if (!c.mesmoValor && faixas) {
+      faixas.forEach(f => {
+        out.push(`<text x="${pad}" y="${y + 32}" font-size="30" fill="${C.text}">${esc(`${f.periodo}: ${formatReais(f.valor)}/mês`)}</text>`);
+        y += 32 + 14;
+      });
+    } else if (!c.mesmoValor && c.mensalidade) {
       out.push(
         `<text x="${pad}" y="${y + 32}" font-size="30" fill="${C.text}">${esc(`Mensalidade: ${formatReais(c.mensalidade)}/mês`)}</text>`
       );
@@ -111,7 +119,13 @@ export const cotacaoDaTela = (raw: any): CotacaoParaCliente => ({
   mensalidade: num(raw?.mensalidade),
   mesmoValor: raw?.mesmoValor !== false,
   semDesconto: num(raw?.semDesconto),
-  fidelidadeAte: /^\d{4}-\d{2}-\d{2}$/.test(str(raw?.fidelidadeAte, 10)) ? str(raw.fidelidadeAte, 10) : null
+  fidelidadeAte: /^\d{4}-\d{2}-\d{2}$/.test(str(raw?.fidelidadeAte, 10)) ? str(raw.fidelidadeAte, 10) : null,
+  periodos: Array.isArray(raw?.periodos)
+    ? raw.periodos
+        .slice(0, 12)
+        .map((f: any) => ({ periodo: str(f?.periodo, 40), valor: num(f?.valor) }))
+        .filter((f: any) => f.periodo && f.valor !== null)
+    : null
 });
 
 export const gerarImagemCotacao = (c: CotacaoParaCliente): Buffer => {
