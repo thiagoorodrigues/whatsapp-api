@@ -14,6 +14,7 @@ import PurgeSystemLogsService from "./services/SystemLogServices/PurgeSystemLogs
 import { isWhatsmeow, validateEngineConfig } from "./config/whatsappEngine";
 import SessionService from "./services/WhatsmeowServices/SessionService";
 import { purgeServerMetrics, recordServerMetrics } from "./services/ServerMonitorServices/metricsHistory";
+import { startStallProfiler } from "./libs/stallProfiler";
 
 // O fetch do Node tenta IPv6 e IPv4 em paralelo com só 250 ms por tentativa. Numa
 // rede sem IPv6 e com IPv4 lento, nenhuma conecta (ViaCEP dava
@@ -57,6 +58,9 @@ const server = app.listen(process.env.PORT, async () => {
 
   // Knowledge documents a restart left half-indexed.
   resumeInterruptedIndexing().catch(err => logger.error(`Knowledge indexing resume failed: ${err}`));
+
+  // Diagnóstico: perfil de CPU quando a API trava (logs do sistema, código API_STALL).
+  startStallProfiler();
 
   logger.info(`Server started on port: ${process.env.PORT}`);
 });
