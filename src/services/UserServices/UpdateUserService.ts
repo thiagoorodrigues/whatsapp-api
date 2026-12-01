@@ -1,4 +1,5 @@
 import * as Yup from "yup";
+import { Op, UniqueConstraintError } from "sequelize";
 
 import AppError from "../../errors/AppError";
 import ShowUserService from "./ShowUserService";
@@ -87,15 +88,31 @@ const UpdateUserService = async ({
     throw new AppError(err.message);
   }
 
-  await user.update({
-    email,
-    password,
-    profile,
-    name,
-    whatsappId,
-    status,
-    ...(typeof signMessage === "boolean" ? { signMessage } : {})
-  });
+  if (email && email !== user.email) {
+    const emailInUse = await User.findOne({
+      where: { email, id: { [Op.ne]: user.id } },
+      attributes: ["id"]
+    });
+    if (emailInUse) throw new AppError("ERR_EMAIL_ALREADY_IN_USE");
+  }
+
+  try {
+    await user.update({
+      email,
+      password,
+      profile,
+      name,
+      whatsappId,
+      status,
+      ...(typeof signMessage === "boolean" ? { signMessage } : {})
+    });
+  } catch (err) {
+    // Two saves racing past the check above still hit the unique index.
+    if (err instanceof UniqueConstraintError) {
+      throw new AppError("ERR_EMAIL_ALREADY_IN_USE");
+    }
+    throw err;
+  }
 
   await user.$set("queues", queueIds);
 
