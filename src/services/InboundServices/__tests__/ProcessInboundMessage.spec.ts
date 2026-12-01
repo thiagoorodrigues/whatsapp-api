@@ -98,6 +98,20 @@ describe("ProcessInboundMessage", () => {
     traking.ratingAt = new Date();
   });
 
+  it("does not send a blank message when the out-of-hours message is empty", async () => {
+    traking.ratingAt = null;
+    const saved = whatsapp.outOfHoursMessage;
+    for (const empty of ["", "   ", null]) {
+      send.mockClear();
+      whatsapp.outOfHoursMessage = empty;
+      await ProcessInboundMessage(inbound({ text: "Oi" }));
+      const texts = send.mock.calls.map(([, content]) => content?.text);
+      expect(texts.every(text => typeof text === "string" && text.trim() !== "")).toBe(true);
+    }
+    whatsapp.outOfHoursMessage = saved;
+    traking.ratingAt = new Date();
+  });
+
   it("only saves a message imported from the history: nothing is sent", async () => {
     await ProcessInboundMessage(inbound({ history: true }));
 

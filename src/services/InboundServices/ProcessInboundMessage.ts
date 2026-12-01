@@ -383,8 +383,11 @@ const ProcessInboundMessage = async (inbound: InboundMessage, options: ProcessOp
         /**
          * Tratamento para envio de mensagem quando a empresa está fora do expediente
          */
+        // Without a message there is nothing to send (a blank message went
+        // out after every customer message); same rule as the queue's.
         if (
           scheduleType.value === "company" &&
+          `${whatsapp.outOfHoursMessage || ""}`.trim() !== "" &&
           !isNil(currentSchedule) &&
           (!currentSchedule || currentSchedule.inActivity === false)
         ) {
