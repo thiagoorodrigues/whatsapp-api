@@ -387,12 +387,10 @@ async function getCampaign(id) {
         model: Whatsapp,
         as: "whatsapp",
         attributes: ["id", "name"]
-      },
-      {
-        model: CampaignShipping,
-        as: "shipping",
-        include: [{ model: ContactListItem, as: "contact" }]
       }
+      // Sem os envios (shipping): no mesmo JOIN dos contatos o Postgres
+      // devolvia contatos × envios (188 × 188 = 35 mil linhas) a cada
+      // preparação e a cada disparo, e a API travava por horas.
     ]
   });
 }
