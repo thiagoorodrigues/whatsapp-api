@@ -27,6 +27,14 @@ import Company from "./models/Company";
 import Plan from "./models/Plan";
 import Ticket from "./models/Ticket";
 import { sendTimes } from "./services/CampaignService/campaignSchedule";
+import {
+  JOB_TIMEOUT,
+  DISPATCH_ATTEMPTS,
+  DISPATCH_BACKOFF,
+  campaignStart,
+  dispatchDelay,
+  notReadyRetry
+} from "./services/CampaignService/campaignJobs";
 import { formatForCampaign } from "./helpers/Mustache";
 import { ClosedAllOpenTickets } from "./services/WbotServices/wbotClosedTickets";
 import { companyRoom, notificationRoom, statusRoom, ticketRoom } from "./libs/socketRooms";
@@ -48,7 +56,10 @@ interface ProcessCampaignData {
 interface PrepareContactData {
   contactId: number;
   campaignId: number;
-  delay: number;
+  /** Old relative delay, still carried by jobs queued before sendAt. */
+  delay?: number;
+  /** When this contact's message goes out (epoch ms). */
+  sendAt?: number;
   variables: any[];
 }
 
@@ -56,7 +67,16 @@ interface DispatchCampaignData {
   campaignId: number;
   campaignShippingId: number;
   contactListItemId: number;
+  /** How many times it was put back because the connection was down. */
+  notReadyRetries?: number;
 }
+
+const dispatchOptions = (delay: number) => ({
+  delay,
+  timeout: JOB_TIMEOUT.DispatchCampaign,
+  attempts: DISPATCH_ATTEMPTS,
+  backoff: { type: "fixed", delay: DISPATCH_BACKOFF }
+});
 
 export const userMonitor = new BullQueue("UserMonitor", connection);
 
@@ -326,14 +346,19 @@ async function handleVerifyCampaigns(job) {
       logger.info(
         `Campanha enviada para a fila de processamento: Campanha=${campaign.id}, Delay Inicial=${delay}`
       );
-      campaignQueue.add(
+      // The fixed jobId keeps the next checks (every 20 s) from queueing
+      // the same campaign again while this one is still running.
+      await campaignQueue.add(
         "ProcessCampaign",
         {
           id: campaign.id,
           delay
         },
         {
-          removeOnComplete: true
+          jobId: `process-campaign-${campaign.id}`,
+          removeOnComplete: true,
+          removeOnFail: true,
+          timeout: JOB_TIMEOUT.ProcessCampaign
         }
       );
     } catch (err: any) {
@@ -552,19 +577,19 @@ async function handleProcessCampaign(job) {
         }));
 
         // Intervals in seconds; the longer one after N messages (0 = never).
-        const times = sendTimes(campaign.scheduledAt, contactData.length, settings);
+        const times = sendTimes(campaignStart(campaign.scheduledAt), contactData.length, settings);
 
         const queuePromises = [];
         for (let i = 0; i < contactData.length; i++) {
           const { contactId, campaignId, variables } = contactData[i];
-          const delay = Math.max(0, times[i].getTime() - Date.now());
+          const sendAt = times[i].getTime();
           const queuePromise = campaignQueue.add(
             "PrepareContact",
-            { contactId, campaignId, variables, delay },
-            { removeOnComplete: true }
+            { contactId, campaignId, variables, sendAt },
+            { removeOnComplete: true, timeout: JOB_TIMEOUT.PrepareContact }
           );
           queuePromises.push(queuePromise);
-          logger.info(`Registro enviado pra fila de disparo: Campanha=${campaign.id};Contato=${contacts[i].name};delay=${delay}`);
+          logger.info(`Registro enviado pra fila de disparo: Campanha=${campaign.id};Contato=${contacts[i].name};envio=${times[i].toISOString()}`);
         }
         await Promise.all(queuePromises);
         await campaign.update({ status: "EM_ANDAMENTO" });
@@ -577,8 +602,7 @@ async function handleProcessCampaign(job) {
 
 async function handlePrepareContact(job) {
   try {
-    const { contactId, campaignId, delay, variables }: PrepareContactData =
-      job.data;
+    const { contactId, campaignId, variables }: PrepareContactData = job.data;
     const campaign = await getCampaign(campaignId);
     const contact = await getContact(contactId);
 
@@ -632,7 +656,17 @@ async function handlePrepareContact(job) {
       await record.save();
     }
 
+    // Processing the campaign again (a restart, or a retry after a timeout)
+    // must not give a contact a second dispatch while the first is pending.
+    let pending = false;
+    if (!created && record.jobId) {
+      const existing = await campaignQueue.getJob(record.jobId);
+      const state = existing ? await existing.getState() : null;
+      pending = ["delayed", "waiting", "active", "paused"].includes(state as string);
+    }
+
     if (
+      !pending &&
       record.deliveredAt === null &&
       record.confirmationRequestedAt === null
     ) {
@@ -643,9 +677,9 @@ async function handlePrepareContact(job) {
           campaignShippingId: record.id,
           contactListItemId: contactId
         },
-        {
-          delay
-        }
+        // Measured now, from the absolute time: a slow prepare no longer
+        // pushes the message later.
+        dispatchOptions(dispatchDelay(job.data))
       );
 
       await record.update({ jobId: nextJob.id });
@@ -672,7 +706,27 @@ async function handleDispatchCampaign(job) {
     const channel = getChannel(campaign.whatsapp.id);
 
     if (!channel.isReady()) {
-      logger.error(`campaignQueue -> DispatchCampaign -> error: connection not ready`);
+      // Put it back instead of dropping it: the message goes when the
+      // connection returns (or is given up after about two hours).
+      const retries = data.notReadyRetries || 0;
+      const retryIn = notReadyRetry(retries);
+      if (retryIn === null) {
+        logger.error(
+          `campaignQueue -> DispatchCampaign: conexão ${campaign.whatsapp.id} fora há muito tempo, envio desistido: Campanha=${campaignId};Registro=${campaignShippingId}`
+        );
+        return;
+      }
+      if (retries === 0) {
+        logger.warn(
+          `campaignQueue -> DispatchCampaign: conexão ${campaign.whatsapp.id} não está pronta, envio reagendado: Campanha=${campaignId};Registro=${campaignShippingId}`
+        );
+      }
+      const retryJob = await campaignQueue.add(
+        "DispatchCampaign",
+        { ...data, notReadyRetries: retries + 1 },
+        dispatchOptions(retryIn)
+      );
+      await CampaignShipping.update({ jobId: retryJob.id }, { where: { id: campaignShippingId } });
       return;
     }
 
@@ -686,6 +740,13 @@ async function handleDispatchCampaign(job) {
         include: [{ model: ContactListItem, as: "contact" }]
       }
     );
+
+    // A retry (after a timeout) must not send twice. A confirmed shipping
+    // was delivered already (the question) and now gets the message.
+    if (campaignShipping.deliveredAt && !campaignShipping.confirmedAt) {
+      logger.info(`Disparo ignorado, já entregue: Campanha=${campaignId};Registro=${campaignShippingId}`);
+      return;
+    }
 
     const to = await numberAddress(campaignShipping.number, campaign.companyId);
 
@@ -907,7 +968,9 @@ export async function startQueueProcess() {
     {},
     {
       repeat: { cron: "*/20 * * * * *", key: "verify-campaing" },
-      removeOnComplete: true
+      removeOnComplete: true,
+      removeOnFail: true,
+      timeout: JOB_TIMEOUT.VerifyCampaigns
     }
   );
 
