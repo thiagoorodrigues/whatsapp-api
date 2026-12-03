@@ -18,7 +18,7 @@ import {
   simularCotacao,
   Tabela
 } from "./providers/plamev/cotacao";
-import { withSavedToken } from "./CompanyIntegrationService";
+import { Dono, withSavedToken } from "./CompanyIntegrationService";
 import { plamevGet, plamevPost } from "./providers/plamev/client";
 import { plamevApiUrl } from "./providers/plamev";
 import {
@@ -38,33 +38,33 @@ import { buscarPorProximidade, CredenciadoProximo, Lembrar, RAIO_PADRAO_KM, RAIO
 import { geocodificarEndereco, PontoGeocodificado } from "../../helpers/geocodificarEndereco";
 import { Localidade, sugerirLocalidades } from "../../helpers/localidades";
 
-// The company's token never leaves the server: every call is made here.
-const run = <T>(companyId: number, fn: (get: PlamevGetter) => Promise<T>): Promise<T> =>
-  withSavedToken(companyId, "plamev", token =>
+// O token do atendente nunca sai do servidor: toda chamada é feita aqui.
+const run = <T>(dono: Dono, fn: (get: PlamevGetter) => Promise<T>): Promise<T> =>
+  withSavedToken(dono, "plamev", token =>
     fn((path, query) => plamevGet({ apiUrl: plamevApiUrl(), token }, path, query))
   );
 
-// Leitura e escrita (POST) com o token da empresa.
-const runPost = <T>(companyId: number, fn: (post: PlamevPoster) => Promise<T>): Promise<T> =>
-  withSavedToken(companyId, "plamev", token => fn((path, body) => plamevPost({ apiUrl: plamevApiUrl(), token }, path, body)));
+// Leitura e escrita (POST) com o token do atendente.
+const runPost = <T>(dono: Dono, fn: (post: PlamevPoster) => Promise<T>): Promise<T> =>
+  withSavedToken(dono, "plamev", token => fn((path, body) => plamevPost({ apiUrl: plamevApiUrl(), token }, path, body)));
 
-export const estados = (companyId: number): Promise<Estado[]> => run(companyId, listEstados);
+export const estados = (dono: Dono): Promise<Estado[]> => run(dono, listEstados);
 
-export const cidades = async (companyId: number, estadoId: string): Promise<Cidade[]> => {
+export const cidades = async (dono: Dono, estadoId: string): Promise<Cidade[]> => {
   if (!estadoId) throw new AppError("ERR_INTEGRATION_FILTER_REQUIRED", 400);
-  return run(companyId, get => listCidades(get, estadoId));
+  return run(dono, get => listCidades(get, estadoId));
 };
 
-export const bairros = async (companyId: number, cidadeId: string): Promise<Bairro[]> => {
+export const bairros = async (dono: Dono, cidadeId: string): Promise<Bairro[]> => {
   if (!cidadeId) throw new AppError("ERR_INTEGRATION_FILTER_REQUIRED", 400);
-  return run(companyId, get => listBairros(get, cidadeId));
+  return run(dono, get => listBairros(get, cidadeId));
 };
 
 // CEP do cliente → cidade dele e, se houver rede lá, a cidade da Plamev (cidadeRede).
-export const cep = async (companyId: number, valor: string) => {
+export const cep = async (dono: Dono, valor: string) => {
   const endereco = await consultarCep(valor);
   if (!endereco) throw new AppError("ERR_CEP_NOT_FOUND", 404);
-  const { estado, cidade } = await run(companyId, get => localizarCidade(get, endereco));
+  const { estado, cidade } = await run(dono, get => localizarCidade(get, endereco));
   return { ...endereco, estado, cidadeRede: cidade };
 };
 
@@ -124,13 +124,13 @@ const textoParaMapa = async (texto: string): Promise<string> => {
 // Credenciados mais perto de um endereço. O ponto vem da sugestão escolhida (IBGE)
 // ou, para texto livre, do OpenStreetMap (30 dias de cache por texto); a Plamev
 // mede a distância de cada credenciado.
-export const proximidade = async (companyId: number, pedido: PedidoProximidade): Promise<RespostaProximidade> => {
+export const proximidade = async (dono: Dono, pedido: PedidoProximidade): Promise<RespostaProximidade> => {
   const texto = (pedido.endereco || "").replace(/\s+/g, " ").trim();
   if (texto.length < 3 || texto.length > 200) throw new AppError("ERR_INTEGRATION_FILTER_REQUIRED", 400);
   const raio = RAIOS_KM.includes(Number(pedido.raio)) ? Number(pedido.raio) : RAIO_PADRAO_KM;
   const imagemBase = plamevApiUrl();
 
-  return withSavedToken(companyId, "plamev", async token => {
+  return withSavedToken(dono, "plamev", async token => {
     const opcoes = { apiUrl: plamevApiUrl(), token };
     const get: PlamevGetter = (path, query) => plamevGet(opcoes, path, query);
     const post: PlamevPoster = (path, body) => plamevPost(opcoes, path, body);
@@ -151,39 +151,39 @@ export const proximidade = async (companyId: number, pedido: PedidoProximidade):
   });
 };
 
-export const credenciados = (companyId: number, filtros: RedeFiltros): Promise<Credenciado[]> =>
-  run(companyId, get => buscarCredenciados(get, filtros, plamevApiUrl()));
+export const credenciados = (dono: Dono, filtros: RedeFiltros): Promise<Credenciado[]> =>
+  run(dono, get => buscarCredenciados(get, filtros, plamevApiUrl()));
 
 // PNG com os credenciados escolhidos. Passa pelo token da empresa (só gera
 // para quem tem a integração conectada e liberada no plano).
-export const imagem = async (companyId: number, body: { credenciados?: unknown }): Promise<Buffer> => {
+export const imagem = async (dono: Dono, body: { credenciados?: unknown }): Promise<Buffer> => {
   const lista = (Array.isArray(body?.credenciados) ? body.credenciados : []).map(credenciadoDaTela);
-  return run(companyId, () => gerarImagemRede(lista, { imagemBase: plamevApiUrl() }));
+  return run(dono, () => gerarImagemRede(lista, { imagemBase: plamevApiUrl() }));
 };
 
 // Planos que o site vende no estado do cliente (o preço depende do estado).
-export const planos = async (companyId: number, estadoId: string): Promise<Plano[]> => {
+export const planos = async (dono: Dono, estadoId: string): Promise<Plano[]> => {
   if (!estadoId) throw new AppError("ERR_INTEGRATION_FILTER_REQUIRED", 400);
-  return run(companyId, get => listPlanos(get, estadoId));
+  return run(dono, get => listPlanos(get, estadoId));
 };
 
 // PNG de um plano, pelo token da empresa (só com a integração conectada).
-export const imagemPlano = async (companyId: number, body: { plano?: unknown }): Promise<Buffer> =>
-  run(companyId, async () => gerarImagemPlano(body?.plano ? planoDaTela(body.plano) : null));
+export const imagemPlano = async (dono: Dono, body: { plano?: unknown }): Promise<Buffer> =>
+  run(dono, async () => gerarImagemPlano(body?.plano ? planoDaTela(body.plano) : null));
 
-export const racas = (companyId: number, especie: string): Promise<Raca[]> =>
-  run(companyId, get => listRacas(get, especie as Especie));
+export const racas = (dono: Dono, especie: string): Promise<Raca[]> =>
+  run(dono, get => listRacas(get, especie as Especie));
 
-export const campanhas = (companyId: number, filtro: { tipoId: string; estadoId: string }): Promise<Campanha[]> =>
-  run(companyId, get => listCampanhas(get, filtro));
+export const campanhas = (dono: Dono, filtro: { tipoId: string; estadoId: string }): Promise<Campanha[]> =>
+  run(dono, get => listCampanhas(get, filtro));
 
-export const tabelas = (companyId: number, campanhaId: string): Promise<Tabela[]> =>
-  run(companyId, get => listTabelas(get, campanhaId));
+export const tabelas = (dono: Dono, campanhaId: string): Promise<Tabela[]> =>
+  run(dono, get => listTabelas(get, campanhaId));
 
 // Simulação de cotação: não grava nada na Plamev.
-export const simular = (companyId: number, pedido: PedidoCotacao): Promise<ResultadoCotacao> =>
-  runPost(companyId, post => simularCotacao(post, pedido));
+export const simular = (dono: Dono, pedido: PedidoCotacao): Promise<ResultadoCotacao> =>
+  runPost(dono, post => simularCotacao(post, pedido));
 
 // PNG da cotação simulada (o que o navegador recebeu), pelo token da empresa.
-export const imagemCotacao = async (companyId: number, body: { cotacao?: unknown }): Promise<Buffer> =>
-  run(companyId, async () => gerarImagemCotacao(cotacaoDaTela(body?.cotacao)));
+export const imagemCotacao = async (dono: Dono, body: { cotacao?: unknown }): Promise<Buffer> =>
+  run(dono, async () => gerarImagemCotacao(cotacaoDaTela(body?.cotacao)));

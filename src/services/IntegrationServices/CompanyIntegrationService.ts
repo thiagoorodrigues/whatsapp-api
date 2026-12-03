@@ -47,24 +47,32 @@ const cleanToken = (token: unknown): string => {
 
 const UNREADABLE_TOKEN = "O token salvo não pôde ser lido. Cole o token de novo.";
 
-const findRow = (companyId: number, provider: string) =>
-  CompanyIntegration.unscoped().findOne({ where: { companyId, provider } });
+// Quem usa a integração: cada atendente tem o próprio token (a venda fica com o
+// dono do token). Sem token próprio, as ferramentas ficam bloqueadas.
+export interface Dono {
+  companyId: number;
+  userId: number;
+}
+
+const findRow = ({ companyId, userId }: Dono, provider: string) =>
+  CompanyIntegration.unscoped().findOne({ where: { companyId, userId, provider } });
 
 // Catalog for the plan form (super only).
 export const listCatalog = (): { key: string; name: string }[] =>
   availableProviders().map(p => ({ key: p.key, name: p.name }));
 
-export const listForCompany = async (companyId: number): Promise<IntegrationView[]> => {
+// Integrações do plano, com o token do atendente logado.
+export const listForUser = async ({ companyId, userId }: Dono): Promise<IntegrationView[]> => {
   const keys = await companyIntegrations(companyId);
   const providers = keys.map(getProvider).filter((p): p is IntegrationProvider => !!p && p.isAvailable());
   if (!providers.length) return [];
-  const rows = await CompanyIntegration.findAll({ where: { companyId, provider: providers.map(p => p.key) } });
+  const rows = await CompanyIntegration.findAll({ where: { companyId, userId, provider: providers.map(p => p.key) } });
   return providers.map(p => view(p, rows.find(r => r.provider === p.key)));
 };
 
 // Tests the token first; nothing is stored when the partner refuses it.
-export const connect = async (companyId: number, key: string, token: unknown): Promise<IntegrationView> => {
-  const provider = await assertIntegration(companyId, key);
+export const connect = async (dono: Dono, key: string, token: unknown): Promise<IntegrationView> => {
+  const provider = await assertIntegration(dono.companyId, key);
   const clean = cleanToken(token);
 
   try {
@@ -80,15 +88,17 @@ export const connect = async (companyId: number, key: string, token: unknown): P
     lastCheckedAt: new Date(),
     lastError: null
   };
-  const existing = await findRow(companyId, key);
-  const row = existing ? await existing.update(data) : await CompanyIntegration.create({ companyId, provider: key, ...data } as any);
+  const existing = await findRow(dono, key);
+  const row = existing
+    ? await existing.update(data)
+    : await CompanyIntegration.create({ companyId: dono.companyId, userId: dono.userId, provider: key, ...data } as any);
   return view(provider, row);
 };
 
 // Re-tests the saved token; a refusal is recorded, not thrown.
-export const testSaved = async (companyId: number, key: string): Promise<IntegrationView> => {
-  const provider = await assertIntegration(companyId, key);
-  const row = await findRow(companyId, key);
+export const testSaved = async (dono: Dono, key: string): Promise<IntegrationView> => {
+  const provider = await assertIntegration(dono.companyId, key);
+  const row = await findRow(dono, key);
   if (!row) throw new AppError("ERR_INTEGRATION_NOT_CONNECTED", 404);
 
   let token: string;
@@ -110,19 +120,19 @@ export const testSaved = async (companyId: number, key: string): Promise<Integra
   return view(provider, row);
 };
 
-export const disconnect = async (companyId: number, key: string): Promise<void> => {
-  await assertIntegration(companyId, key);
-  const row = await findRow(companyId, key);
+export const disconnect = async (dono: Dono, key: string): Promise<void> => {
+  await assertIntegration(dono.companyId, key);
+  const row = await findRow(dono, key);
   if (row) await row.destroy();
 };
 
-// Runs a partner call with the company's saved token (server side only). A
-// refused or unreadable token marks the connection as error, so the admin
-// sees it in Settings.
-export const withSavedToken = async <T>(companyId: number, key: string, fn: (token: string) => Promise<T>): Promise<T> => {
-  await assertIntegration(companyId, key);
-  const row = await findRow(companyId, key);
-  if (!row) throw new AppError("ERR_INTEGRATION_NOT_CONNECTED", 404);
+// Runs a partner call with the attendant's saved token (server side only). A
+// refused or unreadable token marks the connection as error, so the attendant
+// sees it in the profile.
+export const withSavedToken = async <T>(dono: Dono, key: string, fn: (token: string) => Promise<T>): Promise<T> => {
+  await assertIntegration(dono.companyId, key);
+  const row = await findRow(dono, key);
+  if (!row) throw new AppError("ERR_INTEGRATION_USER_TOKEN_REQUIRED", 403);
 
   let token: string;
   try {

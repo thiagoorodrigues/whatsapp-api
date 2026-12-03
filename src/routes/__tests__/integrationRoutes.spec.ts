@@ -25,10 +25,10 @@ describe("integrationRoutes", () => {
     expect(byPath()["get /integrations"]).not.toContain("isAdmin");
     expect(byPath()["get /integrations"]).not.toContain("isSuper");
   });
-  it("only admins change the token", () => {
+  it("every logged user changes their own token (no admin gate)", () => {
     const p = byPath();
     ["put /integrations/:provider", "post /integrations/:provider/test", "delete /integrations/:provider"].forEach(path =>
-      expect(p[path].slice(0, 2)).toEqual(["isAuth", "isAdmin"])
+      expect(p[path][0] === "isAuth" && !p[path].includes("isAdmin")).toBe(true)
     );
   });
   it("every Plamev tool needs a logged user", () => {

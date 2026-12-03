@@ -1,6 +1,5 @@
 import { Router } from "express";
 import isAuth from "../middleware/isAuth";
-import isAdmin from "../middleware/isAdmin";
 import isSuper from "../middleware/isSuper";
 import * as IntegrationController from "../controllers/IntegrationController";
 
@@ -24,8 +23,8 @@ integrationRoutes.post("/integrations/plamev/cotacao-imagem", isAuth, Integratio
 integrationRoutes.get("/integrations/plamev/credenciados", isAuth, IntegrationController.plamevCredenciados);
 integrationRoutes.get("/integrations/plamev/proximidade", isAuth, IntegrationController.plamevProximidade);
 integrationRoutes.get("/integrations/plamev/locais", isAuth, IntegrationController.plamevLocais);
-integrationRoutes.put("/integrations/:provider", isAuth, isAdmin, IntegrationController.update);
-integrationRoutes.post("/integrations/:provider/test", isAuth, isAdmin, IntegrationController.test);
-integrationRoutes.delete("/integrations/:provider", isAuth, isAdmin, IntegrationController.remove);
+integrationRoutes.put("/integrations/:provider", isAuth, IntegrationController.update);
+integrationRoutes.post("/integrations/:provider/test", isAuth, IntegrationController.test);
+integrationRoutes.delete("/integrations/:provider", isAuth, IntegrationController.remove);
 
 export default integrationRoutes;

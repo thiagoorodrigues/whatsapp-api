@@ -12,6 +12,7 @@ import {
   DefaultScope
 } from "sequelize-typescript";
 import Company from "./Company";
+import User from "./User";
 
 // The token never leaves the API: read it with CompanyIntegration.unscoped().
 @DefaultScope(() => ({ attributes: { exclude: ["tokenEncrypted"] } }))
@@ -28,6 +29,14 @@ class CompanyIntegration extends Model<CompanyIntegration> {
 
   @BelongsTo(() => Company)
   company: Company;
+
+  // Dono do token (cada atendente tem o seu). Nulo = linha antiga, da empresa, sem uso.
+  @ForeignKey(() => User)
+  @Column
+  userId: number;
+
+  @BelongsTo(() => User)
+  user: User;
 
   @Column
   provider: string;

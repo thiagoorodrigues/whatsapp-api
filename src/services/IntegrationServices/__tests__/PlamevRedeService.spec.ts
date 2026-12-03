@@ -23,14 +23,16 @@ jest.mock("../../../libs/cache", () => ({
   }
 }));
 jest.mock("../CompanyIntegrationService", () => ({
-  withSavedToken: async (companyId: number, key: string, fn: (t: string) => Promise<unknown>) => {
-    if (companyId !== 7 || key !== "plamev") throw new Error("wrong company or provider");
+  withSavedToken: async (dono: { companyId: number; userId: number }, key: string, fn: (t: string) => Promise<unknown>) => {
+    if (dono.companyId !== 7 || dono.userId !== 3 || key !== "plamev") throw new Error("wrong company or provider");
     return fn("tok-777");
   }
 }));
 
 // eslint-disable-next-line import/first
 import { bairros, cep, credenciados, cidades, estados, imagem, imagemPlano, planos, proximidade, simular, sugestoesDeLocal } from "../PlamevRedeService";
+
+const DONO = { companyId: 7, userId: 3 };
 
 beforeEach(() => {
   cache.clear();
@@ -40,20 +42,20 @@ beforeEach(() => {
 });
 
 describe("PlamevRedeService", () => {
-  it("reads states with the company token and the configured URL", async () => {
+  it("reads states with the attendant token and the configured URL", async () => {
     plamevGet.mockResolvedValue([{ Id: "b", Nome: "Minas Gerais", UF: "MG" }]);
-    expect(await estados(7)).toEqual([{ id: "b", nome: "Minas Gerais", uf: "MG" }]);
+    expect(await estados(DONO)).toEqual([{ id: "b", nome: "Minas Gerais", uf: "MG" }]);
     expect(plamevGet).toHaveBeenCalledWith({ apiUrl: "https://service.plamev-hm.com/", token: "tok-777" }, "Estados/consultar", undefined);
   });
 
   it("requires the state for cities", async () => {
-    await expect(cidades(7, "")).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
+    await expect(cidades(DONO, "")).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
   });
 
   it("requires the city for neighborhoods and reads them with the company token", async () => {
-    await expect(bairros(7, "")).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
+    await expect(bairros(DONO, "")).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
     plamevGet.mockResolvedValue([{ Id: "centro", Nome: "centro" }]);
-    expect(await bairros(7, "c1")).toEqual([{ id: "centro", nome: "Centro" }]);
+    expect(await bairros(DONO, "c1")).toEqual([{ id: "centro", nome: "Centro" }]);
     expect(plamevGet.mock.calls[0][2]).toEqual({ CidadesId: "c1" });
   });
 
@@ -62,7 +64,7 @@ describe("PlamevRedeService", () => {
     plamevGet.mockImplementation(async (_o: unknown, path: string) =>
       path === "Estados/consultar" ? [{ Id: "mg", Nome: "Minas Gerais", UF: "MG" }] : [{ Id: "bt", Nome: "Betim" }]
     );
-    expect(await cep(7, "32600-000")).toEqual({
+    expect(await cep(DONO, "32600-000")).toEqual({
       cep: "32600000",
       cidade: "Betim",
       uf: "MG",
@@ -74,12 +76,12 @@ describe("PlamevRedeService", () => {
 
   it("says when the CEP does not exist", async () => {
     consultarCep.mockResolvedValue(null);
-    await expect(cep(7, "99999999")).rejects.toMatchObject({ message: "ERR_CEP_NOT_FOUND", statusCode: 404 });
+    await expect(cep(DONO, "99999999")).rejects.toMatchObject({ message: "ERR_CEP_NOT_FOUND", statusCode: 404 });
   });
 
   it("draws the image only with the fields it uses, through the company token", async () => {
     gerarImagemRede.mockResolvedValue(Buffer.from("png"));
-    const out = await imagem(7, {
+    const out = await imagem(DONO, {
       credenciados: [{ id: "k1", nome: "Vet", cep: "32600050", horarios: ["Seg 08h–18h", 3], plantao24h: "sim", logo: "x", extra: "ignorado" }]
     });
     expect(out.toString()).toBe("png");
@@ -87,29 +89,29 @@ describe("PlamevRedeService", () => {
     expect(lista[0]).toMatchObject({ id: "k1", nome: "Vet", cep: "32600050", horarios: ["Seg 08h–18h"], plantao24h: false, logo: "x" });
     expect(lista[0]).not.toHaveProperty("extra");
     expect(opts).toEqual({ imagemBase: "https://service.plamev-hm.com/" });
-    await expect(imagem(8, { credenciados: [] })).rejects.toThrow("wrong company or provider");
+    await expect(imagem({ companyId: 7, userId: 4 }, { credenciados: [] })).rejects.toThrow("wrong company or provider");
   });
 
   it("requires the client state for plans and reads them with the company token", async () => {
-    await expect(planos(7, "")).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
+    await expect(planos(DONO, "")).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
     plamevGet.mockResolvedValue({
       Coberturas: [{ Id: "c1", Nome: "SLIM ESSENCIAL (PADRÃO)", TiposCoberturasId: "17", TiposCoberturasNome: "Slim Essencial", OrigemCheckout: "SITE", ExibeSite: "1" }]
     });
-    expect((await planos(7, "mg")).map(p => p.nome)).toEqual(["Slim Essencial"]);
+    expect((await planos(DONO, "mg")).map(p => p.nome)).toEqual(["Slim Essencial"]);
     expect(plamevGet.mock.calls[0][1]).toBe("Coberturas/BuscarCoberturasComPreco/");
     expect(plamevGet.mock.calls[0][2]).toMatchObject({ EstadosId: "mg" });
   });
 
   it("draws a plan image only for the company with the integration", async () => {
-    const png = await imagemPlano(7, { plano: { id: "c1", nome: "Slim", precoCartao: 49.99 } });
+    const png = await imagemPlano(DONO, { plano: { id: "c1", nome: "Slim", precoCartao: 49.99 } });
     expect(png.subarray(0, 4).toString("hex")).toBe("89504e47");
-    await expect(imagemPlano(8, { plano: { id: "c1" } })).rejects.toThrow("wrong company or provider");
-    await expect(imagemPlano(7, {})).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
+    await expect(imagemPlano({ companyId: 7, userId: 4 }, { plano: { id: "c1" } })).rejects.toThrow("wrong company or provider");
+    await expect(imagemPlano(DONO, {})).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
   });
 
   it("simulates a quote with the company token through a POST", async () => {
     plamevPost.mockResolvedValue({ ValorAdesao: 139.99, ComposicaoMensalidade: [{ Nome: "Mensalidade", Valor: "139.99" }], Pets: [] });
-    const r = await simular(7, {
+    const r = await simular(DONO, {
       estadoId: "mg",
       formaPagamento: "cartao",
       pets: [{ especie: "cachorro", racaId: "r", nascimento: "2022-01-01", coberturaId: "c" }]
@@ -121,7 +123,7 @@ describe("PlamevRedeService", () => {
 
   it("passes the filters to the credenciados search", async () => {
     plamevGet.mockResolvedValue([]);
-    expect(await credenciados(7, { cidadeId: "c1", bairro: "Centro" })).toEqual([]);
+    expect(await credenciados(DONO, { cidadeId: "c1", bairro: "Centro" })).toEqual([]);
     expect(plamevGet.mock.calls[0][1]).toBe("Credenciados/BuscarCredenciadosFiltros/");
     expect(plamevGet.mock.calls[0][2]).toMatchObject({ CidadesId: "c1", Bairro: "Centro" });
   });
@@ -145,16 +147,16 @@ describe("PlamevRedeService", () => {
     });
 
     it("exige um endereço de 3 a 200 letras", async () => {
-      await expect(proximidade(7, {})).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
-      await expect(proximidade(7, { endereco: " ab " })).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
-      await expect(proximidade(7, { endereco: "x".repeat(201) })).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
+      await expect(proximidade(DONO, {})).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
+      await expect(proximidade(DONO, { endereco: " ab " })).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
+      await expect(proximidade(DONO, { endereco: "x".repeat(201) })).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
     });
 
     it("acha o endereço no mapa e mede a distância de cada credenciado pela Plamev", async () => {
       geocodificarEndereco.mockResolvedValue(savassi);
       plamevGet.mockResolvedValue(daCidade);
       plamevPost.mockResolvedValue(pertos);
-      const r = await proximidade(7, { endereco: "  Savassi,   Belo Horizonte ", raio: 5 });
+      const r = await proximidade(DONO, { endereco: "  Savassi,   Belo Horizonte ", raio: 5 });
       expect(geocodificarEndereco).toHaveBeenCalledWith("Savassi, Belo Horizonte");
       expect(r.origem).toEqual(savassi);
       expect(r).toMatchObject({ raio: 5, ampliado: false, maisProximas: false });
@@ -166,8 +168,8 @@ describe("PlamevRedeService", () => {
       geocodificarEndereco.mockResolvedValue(savassi);
       plamevGet.mockResolvedValue(daCidade);
       plamevPost.mockResolvedValue(pertos);
-      await proximidade(7, { endereco: "Savassi, Belo Horizonte" });
-      await proximidade(7, { endereco: "savassi, belo horizonte" });
+      await proximidade(DONO, { endereco: "Savassi, Belo Horizonte" });
+      await proximidade(DONO, { endereco: "savassi, belo horizonte" });
       expect(geocodificarEndereco).toHaveBeenCalledTimes(1);
     });
 
@@ -176,7 +178,7 @@ describe("PlamevRedeService", () => {
       geocodificarEndereco.mockResolvedValue(savassi);
       plamevGet.mockResolvedValue(daCidade);
       plamevPost.mockResolvedValue(pertos);
-      await proximidade(7, { endereco: "30140-040" });
+      await proximidade(DONO, { endereco: "30140-040" });
       expect(consultarCep).toHaveBeenCalledWith("30140040");
       expect(geocodificarEndereco).toHaveBeenCalledWith("Rua Padre Marinho, Santa Efigênia, Belo Horizonte - MG");
     });
@@ -186,7 +188,7 @@ describe("PlamevRedeService", () => {
       geocodificarEndereco.mockResolvedValue(savassi);
       plamevGet.mockResolvedValue(daCidade);
       plamevPost.mockResolvedValue(pertos);
-      await proximidade(7, { endereco: "30140-040" });
+      await proximidade(DONO, { endereco: "30140-040" });
       expect(geocodificarEndereco).toHaveBeenCalledWith("30140-040");
     });
 
@@ -194,13 +196,13 @@ describe("PlamevRedeService", () => {
       geocodificarEndereco.mockResolvedValue(savassi);
       plamevGet.mockResolvedValue(daCidade);
       plamevPost.mockResolvedValue(pertos);
-      expect((await proximidade(7, { endereco: "Prado, Belo Horizonte", raio: 7 })).raio).toBe(5);
+      expect((await proximidade(DONO, { endereco: "Prado, Belo Horizonte", raio: 7 })).raio).toBe(5);
     });
 
     it("sugestão escolhida (ponto do IBGE) dispensa o mapa", async () => {
       plamevGet.mockResolvedValue(daCidade);
       plamevPost.mockResolvedValue(pertos);
-      const r = await proximidade(7, { endereco: "Savassi, Belo Horizonte/MG", lat: -19.9359, lng: -43.93444 });
+      const r = await proximidade(DONO, { endereco: "Savassi, Belo Horizonte/MG", lat: -19.9359, lng: -43.93444 });
       expect(geocodificarEndereco).not.toHaveBeenCalled();
       expect(r.origem).toEqual({ lat: -19.9359, lng: -43.93444, rotulo: "Savassi, Belo Horizonte/MG", tipo: "ibge" });
       expect(plamevPost).toHaveBeenCalledWith(expect.anything(), "Credenciados/BuscaCredenciados", { Lat: -19.9359, Lng: -43.93444, Raio: 40 });
@@ -210,14 +212,14 @@ describe("PlamevRedeService", () => {
       geocodificarEndereco.mockResolvedValue(savassi);
       plamevGet.mockResolvedValue(daCidade);
       plamevPost.mockResolvedValue(pertos);
-      await proximidade(7, { endereco: "Savassi, Belo Horizonte", lat: -43.93, lng: -19.93 });
-      await proximidade(7, { endereco: "Savassi, Belo Horizonte", lat: NaN, lng: -43.9 });
+      await proximidade(DONO, { endereco: "Savassi, Belo Horizonte", lat: -43.93, lng: -19.93 });
+      await proximidade(DONO, { endereco: "Savassi, Belo Horizonte", lat: NaN, lng: -43.9 });
       expect(geocodificarEndereco).toHaveBeenCalledTimes(1);
     });
 
     it("endereço que o mapa não acha: origem null, sem consultar a Plamev", async () => {
       geocodificarEndereco.mockResolvedValue(null);
-      const r = await proximidade(7, { endereco: "Rua Que Não Existe, Lugar Nenhum" });
+      const r = await proximidade(DONO, { endereco: "Rua Que Não Existe, Lugar Nenhum" });
       expect(r).toEqual({ origem: null, raio: 5, ampliado: false, maisProximas: false, credenciados: [] });
       expect(plamevPost).not.toHaveBeenCalled();
     });
