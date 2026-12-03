@@ -32,6 +32,8 @@ export interface Credenciado {
   avaliacao: string | null;
   // Logo pública da clínica (sem token), ou null quando não tem.
   logo: string | null;
+  // Distância em linha reta até o endereço buscado (só na busca por proximidade).
+  distanciaKm?: number | null;
 }
 
 // id is the raw value the Plamev filters by (it comes lowercased); nome is for display.

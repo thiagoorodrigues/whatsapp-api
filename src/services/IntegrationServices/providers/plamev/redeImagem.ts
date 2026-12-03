@@ -36,6 +36,8 @@ export const C = {
   notaFg: "#6A4A00",
   horaBg: "#E3F4F3",
   horaFg: "#0F7373",
+  distBg: "#1C9BC0",
+  distFg: "#FFFFFF",
   avatar: ["#2E7D6B", "#2F6F75", "#B4262E", "#8A5A00", "#6E45A8", "#0F7373"]
 };
 
@@ -78,6 +80,13 @@ export const formatNota = (v: string | null): string | null => {
   const n = Number.parseFloat(v || "");
   if (!Number.isFinite(n) || n <= 0) return null;
   return (Math.round(n * 10) / 10).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+};
+
+// Distância em linha reta: "160 m", "1,2 km", "12 km" (igual ao painel).
+export const formatDistancia = (km: number | null | undefined): string | null => {
+  if (typeof km !== "number" || !Number.isFinite(km) || km < 0) return null;
+  if (km < 1) return `${Math.max(10, Math.round((km * 1000) / 10) * 10)} m`;
+  return `${km.toLocaleString("pt-BR", { maximumFractionDigits: km < 10 ? 1 : 0 })} km`;
 };
 
 const initials = (nome: string): string =>
@@ -123,19 +132,31 @@ const card = (c: Credenciado, width: number, compact: boolean, logo: string | nu
   const place = wrap(placeOf(c), textW - size - 8, size, false, 3);
   const horarios = (c.horarios.length ? c.horarios : ["Horário não informado"]).flatMap(h => wrap(h, textW - size - 8, size, false, 2));
   const badges = [c.horaMarcada && "Hora marcada", c.plantao24h && "Plantão 24h"].filter(Boolean) as string[];
+  // Selo da distância no topo do cartão, acima da logo.
+  const distancia = formatDistancia(c.distanciaKm);
+  const distH = size + 16;
+  const top = distancia ? distH + 18 : 0;
 
-  let h = pad + name.length * Math.round(nameSize * 1.25) + 10;
+  let h = top + pad + name.length * Math.round(nameSize * 1.25) + 10;
   h += place.length * lineH + (c.telefone ? lineH : 0) + horarios.length * lineH;
   if (badges.length) h += 14 + (size + 14);
-  h = Math.max(h + pad, logoSize + pad * 2);
+  h = Math.max(h + pad, top + logoSize + pad * 2);
 
-  const draw = (x: number, y: number, height: number): string => {
+  const draw = (x: number, cardY: number, height: number): string => {
     const out: string[] = [];
     out.push(
       solo
-        ? `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${C.card}"/>`
-        : `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="20" fill="${C.card}" stroke="${C.border}" stroke-width="2"/>`
+        ? `<rect x="${x}" y="${cardY}" width="${width}" height="${height}" fill="${C.card}"/>`
+        : `<rect x="${x}" y="${cardY}" width="${width}" height="${height}" rx="20" fill="${C.card}" stroke="${C.border}" stroke-width="2"/>`
     );
+    if (distancia) {
+      const dw = 32 + distancia.length * size * 0.6;
+      out.push(`<rect x="${x + pad}" y="${cardY + pad}" width="${dw}" height="${distH}" rx="${distH / 2}" fill="${C.distBg}"/>`);
+      out.push(
+        `<text x="${x + pad + dw / 2}" y="${cardY + pad + distH / 2 + size * 0.36}" font-size="${size}" font-weight="bold" fill="${C.distFg}" text-anchor="middle">${esc(distancia)}</text>`
+      );
+    }
+    const y = cardY + top;
     const lx = x + pad;
     const ly = y + pad;
     if (logo) {
@@ -277,7 +298,8 @@ export const credenciadoDaTela = (raw: any): Credenciado => ({
   horarios: strs(raw?.horarios, 7, 60),
   coberturas: strs(raw?.coberturas, 15, 40),
   avaliacao: str(raw?.avaliacao, 8),
-  logo: str(raw?.logo, 1000)
+  logo: str(raw?.logo, 1000),
+  distanciaKm: typeof raw?.distanciaKm === "number" && Number.isFinite(raw.distanciaKm) ? raw.distanciaKm : null
 });
 
 // SVG → PNG com a fonte acima (também usado pela imagem dos planos).

@@ -1,4 +1,4 @@
-import { enderecoCompleto, gerarImagemRede, montarSvgRede, MAX_CARTOES } from "../plamev/redeImagem";
+import { credenciadoDaTela, enderecoCompleto, formatDistancia, gerarImagemRede, montarSvgRede, MAX_CARTOES } from "../plamev/redeImagem";
 import { Credenciado } from "../plamev/rede";
 
 const BASE = "https://service.plamev-hm.com/";
@@ -49,6 +49,15 @@ describe("montarSvgRede", () => {
     expect(varios.svg).toContain('rx="20"');
   });
 
+  it("draws the distance badge on top only when the search was by proximity", () => {
+    const perto = montarSvgRede([vet("k1", { distanciaKm: 0.163 })], { logos: new Map() });
+    const semDist = montarSvgRede([vet("k1")], { logos: new Map() });
+    expect(perto.svg).toContain(">160 m<");
+    expect(perto.svg).toContain('fill="#1C9BC0"');
+    expect(semDist.svg).not.toContain("#1C9BC0");
+    expect(perto.height).toBeGreaterThan(semDist.height);
+  });
+
   it("uses two columns above three credenciados", () => {
     const um = montarSvgRede([vet("a"), vet("b"), vet("c")], { logos: new Map() });
     const dois = montarSvgRede([vet("a"), vet("b"), vet("c"), vet("d")], { logos: new Map() });
@@ -95,5 +104,24 @@ describe("gerarImagemRede", () => {
     await expect(gerarImagemRede([], { imagemBase: BASE })).rejects.toMatchObject({ message: "ERR_INTEGRATION_FILTER_REQUIRED" });
     const many = Array.from({ length: MAX_CARTOES + 1 }, (_, i) => vet(String(i)));
     await expect(gerarImagemRede(many, { imagemBase: BASE })).rejects.toMatchObject({ message: "ERR_PLAMEV_IMAGE_TOO_MANY" });
+  });
+});
+
+describe("formatDistancia", () => {
+  it("formats meters and kilometers like the panel", () => {
+    expect(formatDistancia(0.163)).toBe("160 m");
+    expect(formatDistancia(0.001)).toBe("10 m");
+    expect(formatDistancia(1.25)).toBe("1,3 km");
+    expect(formatDistancia(12.4)).toBe("12 km");
+    expect(formatDistancia(null)).toBeNull();
+    expect(formatDistancia(-1)).toBeNull();
+  });
+});
+
+describe("credenciadoDaTela distance", () => {
+  it("keeps a numeric distanciaKm and drops anything else", () => {
+    expect(credenciadoDaTela({ id: "a", distanciaKm: 0.5 }).distanciaKm).toBe(0.5);
+    expect(credenciadoDaTela({ id: "a", distanciaKm: "0.5" }).distanciaKm).toBeNull();
+    expect(credenciadoDaTela({ id: "a" }).distanciaKm).toBeNull();
   });
 });
