@@ -53,6 +53,7 @@ import FollowUpEnrollment from "../models/FollowUpEnrollment";
 import SystemLog from "../models/SystemLog";
 import ServerMetric from "../models/ServerMetric";
 import CompanyIntegration from "../models/CompanyIntegration";
+import Blocklist from "../models/Blocklist";
 
 // eslint-disable-next-line
 const dbConfig = require("../config/database");
@@ -114,7 +115,8 @@ const models = [
   FollowUpEnrollment,
   SystemLog,
   ServerMetric,
-  CompanyIntegration
+  CompanyIntegration,
+  Blocklist
 ];
 
 sequelize.addModels(models);
