@@ -338,6 +338,23 @@ async function handleVerifyCampaigns(job) {
   if (campaigns.length > 0)
     logger.info(`Campanhas encontradas: ${campaigns.length}`);
 
+  // Vencidas além do teto de atraso (campaignWindow.from): não entram na
+  // janela e seguem PROGRAMADA para reschedule manual. Não silenciar: logar
+  // contagem/ids para visibilidade. Status não é alterado aqui.
+  const overdue: { id: number }[] = await sequelize.query(
+    `select id from "Campaigns"
+    where status = 'PROGRAMADA' and "scheduledAt" < :from
+    limit 50`,
+    { type: QueryTypes.SELECT, replacements: { from } }
+  );
+
+  if (overdue.length > 0)
+    logger.warn(
+      `Campanhas vencidas além do teto de atraso (fora da janela): ${overdue.length} -> ids=[${overdue
+        .map(c => c.id)
+        .join(", ")}]`
+    );
+
   for (let campaign of campaigns) {
     try {
       const now = moment();
