@@ -166,6 +166,15 @@ class Whatsapp extends Model<Whatsapp> {
   @Column
   expiresInactiveMessage: string;
 
+  // Per-connection rate limit (B3). Null = no limit (today's behaviour).
+  @AllowNull
+  @Column
+  dailyMessageLimit: number;
+
+  @AllowNull
+  @Column
+  messageIntervalSeconds: number;
+
   // Chatbot flow that answers new conversations on this connection.
   @ForeignKey(() => Flow)
   @Column

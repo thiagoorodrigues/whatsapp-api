@@ -26,7 +26,7 @@ import User from "./models/User";
 import Company from "./models/Company";
 import Plan from "./models/Plan";
 import Ticket from "./models/Ticket";
-import { sendTimes } from "./services/CampaignService/campaignSchedule";
+import { sendTimes, sendTimesCapped } from "./services/CampaignService/campaignSchedule";
 import {
   JOB_TIMEOUT,
   DISPATCH_ATTEMPTS,
@@ -386,7 +386,7 @@ async function getCampaign(id) {
       {
         model: Whatsapp,
         as: "whatsapp",
-        attributes: ["id", "name"]
+        attributes: ["id", "name", "dailyMessageLimit", "messageIntervalSeconds"]
       }
       // Sem os envios (shipping): no mesmo JOIN dos contatos o Postgres
       // devolvia contatos × envios (188 × 188 = 35 mil linhas) a cada
@@ -575,7 +575,28 @@ async function handleProcessCampaign(job) {
         }));
 
         // Intervals in seconds; the longer one after N messages (0 = never).
-        const times = sendTimes(campaignStart(campaign.scheduledAt), contactData.length, settings);
+        // B3: per-connection config (daily cap + minimum spacing) applied inside
+        // this campaign. The gate looks only at the connection's OWN fields: a
+        // connection without any of the two keeps today's behaviour bit for bit.
+        const connInterval = campaign.whatsapp?.messageIntervalSeconds || 0;
+        const dailyLimit = campaign.whatsapp?.dailyMessageLimit || 0;
+
+        let times: Date[];
+        if (!campaign.whatsapp || (!dailyLimit && !connInterval)) {
+          // Connection without per-connection config: keep today's behaviour
+          // bit for bit (global longerIntervalAfter/greaterInterval rule).
+          times = sendTimes(campaignStart(campaign.scheduledAt), contactData.length, settings);
+        } else {
+          // Configured path: the per-connection control replaces the global
+          // longerIntervalAfter/greaterInterval rule. messageIntervalSeconds is
+          // a floor (seconds, same unit as settings.messageInterval): the larger
+          // of the two wins.
+          const intervalEfetivo = Math.max(settings.messageInterval || 0, connInterval);
+          times = sendTimesCapped(campaignStart(campaign.scheduledAt), contactData.length, {
+            intervalSeconds: intervalEfetivo,
+            dailyLimit
+          });
+        }
 
         const queuePromises = [];
         for (let i = 0; i < contactData.length; i++) {

@@ -32,6 +32,8 @@ interface WhatsappData {
   color?: string;
   initialDate?: string;
   finalDate?: string;
+  dailyMessageLimit?: number | null;
+  messageIntervalSeconds?: number | null;
 }
 
 interface Request {
@@ -39,6 +41,13 @@ interface Request {
   whatsappId: string;
   companyId: number;
 }
+
+// B3: non-negative integer, or null when empty/invalid (null = no limit).
+const sanitizeRate = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
 
 interface Response {
   whatsapp: Whatsapp;
@@ -76,7 +85,9 @@ const UpdateWhatsAppService = async ({ whatsappData, whatsappId, companyId }: Re
     transferQueueId,
     timeToTransfer,
     expiresTicket,
-    expiresInactiveMessage
+    expiresInactiveMessage,
+    dailyMessageLimit,
+    messageIntervalSeconds
   } = whatsappData;
 
   try {
@@ -153,7 +164,10 @@ const UpdateWhatsAppService = async ({ whatsappData, whatsappId, companyId }: Re
     transferQueueId,
     timeToTransfer,
     expiresTicket,
-    expiresInactiveMessage
+    expiresInactiveMessage,
+    // Absent = keep the current value; present = sanitize (int >= 0, or null).
+    ...(dailyMessageLimit !== undefined ? { dailyMessageLimit: sanitizeRate(dailyMessageLimit) } : {}),
+    ...(messageIntervalSeconds !== undefined ? { messageIntervalSeconds: sanitizeRate(messageIntervalSeconds) } : {})
   });
 
   await AssociateWhatsappQueue(whatsapp, queueIds);

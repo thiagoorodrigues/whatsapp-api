@@ -31,12 +31,21 @@ interface Request {
   color?: string;
   initialDate?: string;
   finalDate?: string;
+  dailyMessageLimit?: number | null;
+  messageIntervalSeconds?: number | null;
 }
 
 interface Response {
   whatsapp: Whatsapp;
   oldDefaultWhatsapp: Whatsapp | null;
 }
+
+// B3: non-negative integer, or null when empty/invalid (null = no limit).
+const sanitizeRate = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
 
 const CreateWhatsAppService = async ({
   name,
@@ -61,7 +70,9 @@ const CreateWhatsAppService = async ({
   transferQueueId,
   timeToTransfer,
   expiresTicket = 0,
-  expiresInactiveMessage = ""
+  expiresInactiveMessage = "",
+  dailyMessageLimit = null,
+  messageIntervalSeconds = null
 }: Request): Promise<Response> => {
   const company = await Company.findOne({
     where: {
@@ -175,7 +186,9 @@ const CreateWhatsAppService = async ({
       transferQueueId,
       timeToTransfer,
       expiresTicket,
-      expiresInactiveMessage
+      expiresInactiveMessage,
+      dailyMessageLimit: sanitizeRate(dailyMessageLimit),
+      messageIntervalSeconds: sanitizeRate(messageIntervalSeconds)
     },
     { include: ["queues"] }
   );
