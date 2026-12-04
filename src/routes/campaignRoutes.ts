@@ -19,6 +19,8 @@ routes.get("/campaigns", isAuth, campaignsInPlan, CampaignController.index);
 
 routes.get("/campaigns/:id", isAuth, campaignsInPlan, CampaignController.show);
 
+routes.get("/campaigns/:id/report", isAuth, campaignsInPlan, CampaignController.report);
+
 routes.post("/campaigns", isAuth, campaignsInPlan, CampaignController.store);
 
 routes.put("/campaigns/:id", isAuth, campaignsInPlan, CampaignController.update);
