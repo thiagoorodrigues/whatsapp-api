@@ -16,6 +16,10 @@ interface Request {
   sent: SentMessage;
   body: string;
   media?: { path: string; fileName: string; mimetype: string };
+  /** Owner (attendant) the campaign applies to the ticket. */
+  attendantId?: number | null;
+  /** On: do not overwrite an owner already set on a reused ticket. */
+  keepAttendant?: boolean;
 }
 
 /** Shippings prepared before this change start with the old U+200C marker. */
@@ -35,15 +39,32 @@ const SaveCampaignMessageService = async ({
   name,
   sent,
   body,
-  media
+  media,
+  attendantId,
+  keepAttendant
 }: Request): Promise<Message> => {
   const contact = await CreateOrUpdateContactService({ name, number, isGroup: false, companyId, whatsappId });
 
-  const where = { contactId: contact.id, companyId, whatsappId };
-  const ticket =
+  // The lookup matches contact + company only: a ticket from another connection
+  // is reused. whatsappId is kept just for a ticket created now.
+  const where = { contactId: contact.id, companyId };
+  const existing =
     (await Ticket.findOne({ where: { ...where, status: { [Op.in]: ["open", "pending"] } }, order: [["id", "DESC"]] })) ||
-    (await Ticket.findOne({ where, order: [["id", "DESC"]] })) ||
-    (await Ticket.create({ ...where, status: "closed", isGroup: false, unreadMessages: 0 }));
+    (await Ticket.findOne({ where, order: [["id", "DESC"]] }));
+
+  const ticket =
+    existing ||
+    (await Ticket.create({ ...where, whatsappId, status: "closed", isGroup: false, unreadMessages: 0, userId: attendantId ?? null }));
+
+  // Owner (userId) applied before SaveSentMessageService, which only touches
+  // lastMessage/fromMe. On a reused ticket: keepAttendant guards an owner it
+  // already has; otherwise a given attendant takes it; nothing given leaves it.
+  if (existing) {
+    const keepsOwner = keepAttendant === true && ticket.userId;
+    if (!keepsOwner && attendantId != null) {
+      await ticket.update({ userId: attendantId });
+    }
+  }
 
   const file = media
     ? { buffer: await fs.readFile(media.path), fileName: media.fileName, mimetype: media.mimetype }

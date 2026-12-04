@@ -2,6 +2,7 @@ import * as Yup from "yup";
 import AppError from "../../errors/AppError";
 import Campaign from "../../models/Campaign";
 import ContactList from "../../models/ContactList";
+import User from "../../models/User";
 import Whatsapp from "../../models/Whatsapp";
 
 interface Data {
@@ -27,6 +28,8 @@ interface Data {
   confirmationMessage3?: string;
   confirmationMessage4?: string;
   confirmationMessage5?: string;
+  attendantId?: number;
+  keepAttendant?: boolean;
 }
 
 const CreateService = async (data: Data): Promise<Campaign> => {
@@ -42,6 +45,15 @@ const CreateService = async (data: Data): Promise<Campaign> => {
     await ticketnoteSchema.validate({ name });
   } catch (err: any) {
     throw new AppError(err.message);
+  }
+
+  if (data.attendantId != null) {
+    const attendant = await User.findOne({
+      where: { id: data.attendantId, companyId: data.companyId }
+    });
+    if (!attendant) {
+      throw new AppError("ERR_CAMPAIGN_INVALID_ATTENDANT", 400);
+    }
   }
 
   if (data.scheduledAt != null && data.scheduledAt != "") {

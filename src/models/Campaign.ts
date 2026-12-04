@@ -15,6 +15,7 @@ import {
 import CampaignShipping from "./CampaignShipping";
 import Company from "./Company";
 import ContactList from "./ContactList";
+import User from "./User";
 import Whatsapp from "./Whatsapp";
 
 @Table({ tableName: "Campaigns" })
@@ -121,6 +122,20 @@ class Campaign extends Model<Campaign> {
 
   @BelongsTo(() => Whatsapp)
   whatsapp: Whatsapp;
+
+  // Attendant (owner) applied to the ticket at dispatch. Alias "attendant" so it
+  // does not clash with the Ticket's own "user" association.
+  @ForeignKey(() => User)
+  @Column
+  attendantId: number;
+
+  @BelongsTo(() => User)
+  attendant: User;
+
+  // On: do not overwrite an owner already set on a reused ticket.
+  @Default(false)
+  @Column
+  keepAttendant: boolean;
 
 
   @HasMany(() => CampaignShipping)
