@@ -7,6 +7,7 @@ import { setStatus, WhatsmeowStatus } from "./state";
 import { GatewayContact } from "./client";
 import ProcessInboundMessage from "../../services/InboundServices/ProcessInboundMessage";
 import { verifyRecentCampaign } from "../../services/InboundServices/CampaignReplyService";
+import { verifyOptOut } from "../../services/InboundServices/OptOutService";
 import UpdateMessageAckService from "../../services/MessageServices/UpdateMessageAckService";
 import MarkReadOnDeviceService from "../../services/MessageServices/MarkReadOnDeviceService";
 import ReactToMessageService from "../../services/MessageServices/ReactToMessageService";
@@ -150,6 +151,11 @@ const handleMessage = async (env: GatewayEnvelope<GatewayMessageData>, { connect
     await verifyRecentCampaign(inbound);
   } catch (err) {
     logger.warn(`verifyRecentCampaign (whatsapp ${connectionId}, ${data.id}): ${(err as Error)?.message || err}`);
+  }
+  try {
+    await verifyOptOut(inbound);
+  } catch (err) {
+    logger.warn(`verifyOptOut (whatsapp ${connectionId}, ${data.id}): ${(err as Error)?.message || err}`);
   }
 };
 

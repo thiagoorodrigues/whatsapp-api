@@ -9,6 +9,7 @@ import SendScheduledMessageService from "./services/ScheduleServices/SendSchedul
 import Contact from "./models/Contact";
 import { Op, QueryTypes, Sequelize } from "sequelize";
 import Campaign from "./models/Campaign";
+import Blocklist from "./models/Blocklist";
 import ContactList from "./models/ContactList";
 import ContactListItem from "./models/ContactListItem";
 import { isEmpty, isNil, isArray } from "lodash";
@@ -368,6 +369,26 @@ async function handleVerifyCampaigns(job) {
 }
 
 async function getCampaign(id) {
+  const campaign = await Campaign.findByPk(id, {
+    attributes: ["id", "companyId"]
+  });
+
+  // Opt-out global: números na blocklist da empresa não entram em campanhas
+  // preparadas depois do bloqueio. Filtramos aqui (não só no loop de disparo)
+  // para que verifyAndFinalizeCampaign feche comparando a mesma lista.
+  const contactsWhere: any = { isWhatsappValid: true };
+  if (campaign) {
+    const blocked = await Blocklist.findAll({
+      where: { companyId: campaign.companyId },
+      attributes: ["number"]
+    });
+    const blockedNumbers = blocked.map(b => b.number);
+    // notIn: [] gera SQL inválido no Sequelize 5; só aplica se houver bloqueados.
+    if (blockedNumbers.length) {
+      contactsWhere.number = { [Op.notIn]: blockedNumbers };
+    }
+  }
+
   return await Campaign.findByPk(id, {
     include: [
       {
@@ -379,7 +400,7 @@ async function getCampaign(id) {
             model: ContactListItem,
             as: "contacts",
             attributes: ["id", "name", "number", "email", "isWhatsappValid"],
-            where: { isWhatsappValid: true }
+            where: contactsWhere
           }
         ]
       },

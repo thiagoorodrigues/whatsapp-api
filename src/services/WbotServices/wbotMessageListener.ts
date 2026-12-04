@@ -22,6 +22,7 @@ import { logger } from "../../utils/logger";
 import {
   verifyRecentCampaign
 } from "../InboundServices/CampaignReplyService";
+import { verifyOptOut } from "../InboundServices/OptOutService";
 import ProcessInboundMessage from "../InboundServices/ProcessInboundMessage";
 import ReactToMessageService from "../MessageServices/ReactToMessageService";
 import UpdateMessageAckService from "../MessageServices/UpdateMessageAckService";
@@ -78,6 +79,11 @@ const wbotMessageListener = async (wbot: Session, companyId: number): Promise<vo
         if (!inbound) return;
         await ProcessInboundMessage(inbound);
         await verifyRecentCampaign(inbound);
+        try {
+          await verifyOptOut(inbound);
+        } catch (err) {
+          logger.warn(`verifyOptOut (whatsapp ${wbot.id}): ${(err as Error)?.message || err}`);
+        }
       }));
     });
 
