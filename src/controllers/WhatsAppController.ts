@@ -38,6 +38,8 @@ interface WhatsappData {
   color?: string;
   initialDate?: string;
   finalDate?: string;
+  dailyMessageLimit?: number | null;
+  messageIntervalSeconds?: number | null;
 }
 
 interface QueryParams {
@@ -73,7 +75,9 @@ export const store = async (req: Request, res: Response): Promise<Response> => {
     transferQueueId,
     timeToTransfer,
     expiresTicket,
-    expiresInactiveMessage
+    expiresInactiveMessage,
+    dailyMessageLimit,
+    messageIntervalSeconds
   }: WhatsappData = req.body;
 
   const { companyId } = req.user;  
@@ -99,7 +103,9 @@ export const store = async (req: Request, res: Response): Promise<Response> => {
     transferQueueId,
     timeToTransfer,
     expiresTicket,
-    expiresInactiveMessage
+    expiresInactiveMessage,
+    dailyMessageLimit,
+    messageIntervalSeconds
   });
 
   // Fora do contexto da requisição: a sessão vive além dela.
