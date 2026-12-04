@@ -793,7 +793,9 @@ async function handleDispatchCampaign(job) {
           name: campaignShipping.contact?.name || campaignShipping.number,
           sent,
           body,
-          media
+          media,
+          attendantId: campaign.attendantId,
+          keepAttendant: campaign.keepAttendant
         });
       } catch (err: any) {
         Sentry.captureException(err);

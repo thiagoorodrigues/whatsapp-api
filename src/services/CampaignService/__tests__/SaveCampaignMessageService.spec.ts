@@ -35,12 +35,61 @@ describe("SaveCampaignMessageService", () => {
   });
 
   it("keeps an open or pending ticket as it is", async () => {
-    const open = { id: 8, status: "open" };
+    const open = { id: 8, status: "open", update: jest.fn() };
     findTicket.mockResolvedValueOnce(open);
     await SaveCampaignMessageService(base);
-    expect(findTicket.mock.calls[0][0].where).toEqual(expect.objectContaining({ contactId: 50, companyId: 1, whatsappId: 3 }));
+    expect(findTicket.mock.calls[0][0].where).toEqual(expect.objectContaining({ contactId: 50, companyId: 1 }));
+    expect(findTicket.mock.calls[0][0].where).not.toHaveProperty("whatsappId");
     expect(createTicket).not.toHaveBeenCalled();
     expect(saveSent).toHaveBeenCalledWith(expect.objectContaining({ ticket: open }));
+  });
+
+  it("reuses a ticket from another connection: search ignores whatsappId", async () => {
+    const other = { id: 11, status: "closed", whatsappId: 99, update: jest.fn() };
+    findTicket.mockResolvedValueOnce(null).mockResolvedValueOnce(other);
+    await SaveCampaignMessageService(base);
+    expect(findTicket.mock.calls[1][0].where).not.toHaveProperty("whatsappId");
+    expect(createTicket).not.toHaveBeenCalled();
+    expect(other.whatsappId).toBe(99); // not changed on a reused ticket
+    expect(saveSent).toHaveBeenCalledWith(expect.objectContaining({ ticket: other }));
+  });
+
+  it("a new ticket is born with userId = attendantId", async () => {
+    await SaveCampaignMessageService({ ...base, attendantId: 7 });
+    expect(createTicket).toHaveBeenCalledWith(expect.objectContaining({ userId: 7, whatsappId: 3 }));
+  });
+
+  it("a new ticket gets userId null when no attendant is given", async () => {
+    await SaveCampaignMessageService(base);
+    expect(createTicket).toHaveBeenCalledWith(expect.objectContaining({ userId: null }));
+  });
+
+  it("sets the owner on a reused ticket without one", async () => {
+    const closed = { id: 9, status: "closed", userId: null, update: jest.fn() };
+    findTicket.mockResolvedValueOnce(null).mockResolvedValueOnce(closed);
+    await SaveCampaignMessageService({ ...base, attendantId: 7 });
+    expect(closed.update).toHaveBeenCalledWith({ userId: 7 });
+  });
+
+  it("keepAttendant preserves an owner already set", async () => {
+    const closed = { id: 9, status: "closed", userId: 42, update: jest.fn() };
+    findTicket.mockResolvedValueOnce(null).mockResolvedValueOnce(closed);
+    await SaveCampaignMessageService({ ...base, attendantId: 7, keepAttendant: true });
+    expect(closed.update).not.toHaveBeenCalled();
+  });
+
+  it("without keepAttendant a given attendant overwrites the owner", async () => {
+    const closed = { id: 9, status: "closed", userId: 42, update: jest.fn() };
+    findTicket.mockResolvedValueOnce(null).mockResolvedValueOnce(closed);
+    await SaveCampaignMessageService({ ...base, attendantId: 7 });
+    expect(closed.update).toHaveBeenCalledWith({ userId: 7 });
+  });
+
+  it("never touches userId on a reused ticket when no attendant fields are given", async () => {
+    const closed = { id: 9, status: "closed", userId: 42, update: jest.fn() };
+    findTicket.mockResolvedValueOnce(null).mockResolvedValueOnce(closed);
+    await SaveCampaignMessageService(base);
+    expect(closed.update).not.toHaveBeenCalled();
   });
 
   it("uses the latest closed ticket when there is no active one", async () => {

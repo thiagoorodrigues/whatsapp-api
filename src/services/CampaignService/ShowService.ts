@@ -3,6 +3,7 @@ import AppError from "../../errors/AppError";
 import CampaignShipping from "../../models/CampaignShipping";
 import ContactList from "../../models/ContactList";
 import ContactListItem from "../../models/ContactListItem";
+import User from "../../models/User";
 import Whatsapp from "../../models/Whatsapp";
 
 const ShowService = async (id: string | number): Promise<Campaign> => {
@@ -10,7 +11,8 @@ const ShowService = async (id: string | number): Promise<Campaign> => {
     include: [
       { model: CampaignShipping },
       { model: ContactList, include: [{ model: ContactListItem }] },
-      { model: Whatsapp, attributes: ["id", "name"] }
+      { model: Whatsapp, attributes: ["id", "name"] },
+      { model: User, as: "attendant", attributes: ["id", "name"] }
     ]
   });
 

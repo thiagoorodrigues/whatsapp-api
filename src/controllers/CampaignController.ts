@@ -38,6 +38,8 @@ type StoreData = {
   companyId: number;
   contactListId: number;
   tagListId: number | string;
+  attendantId?: number;
+  keepAttendant?: boolean;
 };
 
 type FindParams = {
@@ -182,6 +184,7 @@ export const update = async (
 
   const record = await UpdateService({
     ...data,
+    companyId,
     id
   });
 
