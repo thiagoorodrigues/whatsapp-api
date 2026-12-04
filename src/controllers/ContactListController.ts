@@ -153,7 +153,7 @@ export const upload = async (req: Request, res: Response) => {
 
   io.to(companyRoom(companyId)).emit(`company-${companyId}-ContactListItem-${+id}`, {
     action: "reload",
-    records: response
+    records: response.itens
   });
 
   return res.status(200).json(response);
