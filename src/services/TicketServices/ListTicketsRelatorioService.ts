@@ -8,7 +8,10 @@ import Queue from "../../models/Queue";
 import User from "../../models/User";
 import Tag from "../../models/Tag";
 import Whatsapp from "../../models/Whatsapp";
-import { toTicketReportRow } from "../ReportService/trackingRules";
+import {
+  toTicketReportRow,
+  buildRelatorioTicketWhere
+} from "../ReportService/trackingRules";
 
 interface Request {
   tipoData?: string;
@@ -20,6 +23,8 @@ interface Request {
   usuario?: string;
   queues?: string[];
   status?: string;
+  fromMe?: string;
+  unread?: string;
   userId: string | number;
   profile?: string;
   companyId: number;
@@ -64,7 +69,9 @@ const ListTicketsRelatorioService = async ({
   cliente,
   usuario,
   queues,
-  status
+  status,
+  fromMe,
+  unread
 }: Request): Promise<Response> => {
   const and: any[] = [{ companyId }];
 
@@ -101,10 +108,11 @@ const ListTicketsRelatorioService = async ({
     );
   }
 
-  const queueIds = asList(queues);
-  const ticketWhere: WhereOptions = queueIds.length
-    ? { queueId: { [Op.in]: queueIds } }
-    : {};
+  const ticketWhere: WhereOptions = buildRelatorioTicketWhere({
+    queues,
+    fromMe,
+    unread
+  });
 
   const include: Includeable[] = [
     {
@@ -112,7 +120,7 @@ const ListTicketsRelatorioService = async ({
       as: "ticket",
       required: true,
       where: ticketWhere,
-      attributes: ["id", "uuid", "queueId", "status"],
+      attributes: ["id", "uuid", "queueId", "status", "fromMe", "unreadMessages"],
       include: [
         {
           model: Contact,

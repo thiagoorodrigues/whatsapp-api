@@ -1,3 +1,5 @@
+import { Op, WhereOptions } from "sequelize";
+
 /**
  * Rules shared by the dashboard, the reports and the ticket lifecycle.
  *
@@ -115,7 +117,41 @@ export const toTicketReportRow = (tracking: any) => {
     contact: ticket.contact || null,
     queue: ticket.queue || null,
     tags: ticket.tags || [],
+    fromMe: ticket.fromMe ?? null,
+    unreadMessages: ticket.unreadMessages ?? 0,
     createdAt: tracking.queuedAt || tracking.startedAt || tracking.createdAt,
     updatedAt: tracking.finishedAt || null
   };
+};
+
+export interface RelatorioTicketWhereParams {
+  queues?: string[] | string;
+  fromMe?: string;
+  unread?: string;
+}
+
+/**
+ * WHERE clause applied to the Ticket include of the attendance report.
+ *
+ * Mirrors the existing sector (queue) filter and adds the direction of the
+ * last message (fromMe) and the "has unread" filter. fromMe is parsed
+ * explicitly because the query arrives as a string and "false" is truthy.
+ */
+export const buildRelatorioTicketWhere = ({
+  queues,
+  fromMe,
+  unread
+}: RelatorioTicketWhereParams): WhereOptions => {
+  const ticketWhere: any = {};
+
+  const queueIds = (Array.isArray(queues) ? queues : queues ? [queues] : []).filter(
+    v => `${v}` !== ""
+  );
+  if (queueIds.length) ticketWhere.queueId = { [Op.in]: queueIds };
+
+  if (fromMe === "true" || fromMe === "false") ticketWhere.fromMe = fromMe === "true";
+
+  if (unread === "true") ticketWhere.unreadMessages = { [Op.gt]: 0 };
+
+  return ticketWhere;
 };
