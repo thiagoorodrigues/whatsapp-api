@@ -1,8 +1,10 @@
 import * as Yup from "yup";
+import { Op } from "sequelize";
 import AppError from "../../errors/AppError";
 import ContactListItem from "../../models/ContactListItem";
 import { logger } from "../../utils/logger";
 import CheckContactNumber from "../WbotServices/CheckNumber";
+import { normalizarNumeroBr } from "../../helpers/numeroBr";
 
 interface Data {
   name: string;
@@ -27,14 +29,34 @@ const CreateService = async (data: Data): Promise<ContactListItem> => {
     throw new AppError(err.message);
   }
 
-  const [record] = await ContactListItem.findOrCreate({
+  const resultado = normalizarNumeroBr(data.number);
+  if (!resultado.ok) {
+    if (resultado.motivo === "DDD_INVALIDO") {
+      throw new AppError("ERR_CONTACTLISTITEM_DDD_INVALIDO", 400);
+    }
+    throw new AppError("ERR_CONTACTLISTITEM_NUMERO_INVALIDO", 400);
+  }
+
+  // Dedup por qualquer variante (com/sem 9) já gravada na lista; mantém o
+  // comportamento do findOrCreate original (devolve o existente, não duplica).
+  const existente = await ContactListItem.findOne({
     where: {
-      number: data.number,
+      number: { [Op.in]: resultado.variantes },
       companyId: data.companyId,
       contactListId: data.contactListId
-    },
-    defaults: data
+    }
   });
+
+  const [record] = existente
+    ? [existente]
+    : await ContactListItem.findOrCreate({
+        where: {
+          number: resultado.numero,
+          companyId: data.companyId,
+          contactListId: data.contactListId
+        },
+        defaults: { ...data, number: resultado.numero }
+      });
 
   try {
     const response = await CheckContactNumber(record.number, record.companyId);
