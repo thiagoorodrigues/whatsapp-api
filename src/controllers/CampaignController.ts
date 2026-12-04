@@ -11,6 +11,7 @@ import ShowService from "../services/CampaignService/ShowService";
 import UpdateService from "../services/CampaignService/UpdateService";
 import DeleteService from "../services/CampaignService/DeleteService";
 import FindService from "../services/CampaignService/FindService";
+import ReportService from "../services/CampaignService/ReportService";
 
 import Campaign from "../models/Campaign";
 
@@ -159,6 +160,18 @@ export const show = async (req: Request, res: Response): Promise<Response> => {
   const record = await ShowService(id);
 
   return res.status(200).json(record);
+};
+
+export const report = async (
+  req: Request,
+  res: Response
+): Promise<Response> => {
+  const { id } = req.params;
+  const { companyId } = req.user;
+
+  const data = await ReportService({ id, companyId });
+
+  return res.status(200).json(data);
 };
 
 export const update = async (
