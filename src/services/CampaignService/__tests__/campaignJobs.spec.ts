@@ -4,7 +4,8 @@ import {
   notReadyRetry,
   NOT_READY_MAX_RETRIES,
   NOT_READY_RETRY_DELAY,
-  JOB_TIMEOUT
+  JOB_TIMEOUT,
+  SHIPPING_FAIL
 } from "../campaignJobs";
 import { sendTimes } from "../campaignSchedule";
 
@@ -46,5 +47,9 @@ describe("campaignJobs", () => {
 
   it("o tempo limite do disparo fica acima do timeout do gateway (130 s)", () => {
     expect(JOB_TIMEOUT.DispatchCampaign).toBeGreaterThan(130000);
+  });
+
+  it("o motivo de desistência por conexão fora cita o id da conexão", () => {
+    expect(SHIPPING_FAIL.connectionDown(42)).toContain("42");
   });
 });

@@ -7,7 +7,9 @@ import {
   PrimaryKey,
   AutoIncrement,
   ForeignKey,
-  BelongsTo
+  BelongsTo,
+  Default,
+  DataType
 } from "sequelize-typescript";
 import Campaign from "./Campaign";
 import ContactListItem from "./ContactListItem";
@@ -50,6 +52,13 @@ class CampaignShipping extends Model<CampaignShipping> {
 
   @Column
   deliveredAt: Date;
+
+  @Default("pending")
+  @Column
+  status: string;
+
+  @Column(DataType.TEXT)
+  failReason: string;
 
   @CreatedAt
   createdAt: Date;

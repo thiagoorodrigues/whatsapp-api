@@ -52,3 +52,9 @@ export const dispatchDelay = (
 /** Delay before trying again with the connection down, or null to give up. */
 export const notReadyRetry = (retries: number | undefined): number | null =>
   (retries || 0) < NOT_READY_MAX_RETRIES ? NOT_READY_RETRY_DELAY : null;
+
+/** Reasons recorded in CampaignShipping.failReason, kept in one place. */
+export const SHIPPING_FAIL = {
+  connectionDown: (whatsappId: number) =>
+    `Conexão ${whatsappId} fora há muito tempo; envio desistido.`
+};
