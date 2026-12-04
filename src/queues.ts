@@ -33,7 +33,8 @@ import {
   DISPATCH_BACKOFF,
   campaignStart,
   dispatchDelay,
-  notReadyRetry
+  notReadyRetry,
+  SHIPPING_FAIL
 } from "./services/CampaignService/campaignJobs";
 import { formatForCampaign } from "./helpers/Mustache";
 import { ClosedAllOpenTickets } from "./services/WbotServices/wbotClosedTickets";
@@ -712,6 +713,10 @@ async function handleDispatchCampaign(job) {
         logger.error(
           `campaignQueue -> DispatchCampaign: conexão ${campaign.whatsapp.id} fora há muito tempo, envio desistido: Campanha=${campaignId};Registro=${campaignShippingId}`
         );
+        await CampaignShipping.update(
+          { status: "dropped", failReason: SHIPPING_FAIL.connectionDown(campaign.whatsapp.id) },
+          { where: { id: campaignShippingId } }
+        );
         return;
       }
       if (retries === 0) {
@@ -804,7 +809,7 @@ async function handleDispatchCampaign(job) {
       if (i < bodies.length - 1) await new Promise(resolve => setTimeout(resolve, 1500));
     }
     if (askingConfirmation && !campaign.mediaPath) await campaignShipping.update({ confirmationRequestedAt: moment() });
-    await campaignShipping.update({ deliveredAt: moment() });
+    await campaignShipping.update({ deliveredAt: moment(), status: "delivered" });
 
     await verifyAndFinalizeCampaign(campaign);
 
@@ -821,6 +826,15 @@ async function handleDispatchCampaign(job) {
     Sentry.captureException(err);
     logger.error(err.message);
     console.log(err.stack);
+    // campaignShippingId is destructured inside the try, out of scope here;
+    // read it back from the job so the failure can be recorded.
+    const failId = (job?.data as DispatchCampaignData)?.campaignShippingId;
+    if (failId) {
+      await CampaignShipping.update(
+        { status: "failed", failReason: `${err.message}`.slice(0, 2000) },
+        { where: { id: failId } }
+      ).catch(e => Sentry.captureException(e));
+    }
   }
 }
 
