@@ -1,9 +1,11 @@
+import { Op } from "sequelize";
 import {
   ENTRY_DATE_SQL,
   trackingStatus,
   closingUserId,
   buildDashboardFilter,
-  toTicketReportRow
+  toTicketReportRow,
+  buildRelatorioTicketWhere
 } from "../trackingRules";
 
 describe("trackingStatus", () => {
@@ -127,5 +129,71 @@ describe("toTicketReportRow", () => {
     expect(row.createdAt).toEqual(new Date("2026-09-24T11:00:00Z"));
     expect(row.updatedAt).toBeNull();
     expect(row.whatsapp).toEqual({ name: "Conexão antiga" });
+  });
+
+  it("reports fromMe and unreadMessages read from the ticket", () => {
+    const row = toTicketReportRow({
+      id: 44,
+      ticket: { ...ticket, fromMe: true, unreadMessages: 3 }
+    });
+    expect(row.fromMe).toBe(true);
+    expect(row.unreadMessages).toBe(3);
+  });
+
+  it("defaults fromMe to null and unreadMessages to 0 when the ticket omits them", () => {
+    const row = toTicketReportRow({ id: 45, ticket });
+    expect(row.fromMe).toBeNull();
+    expect(row.unreadMessages).toBe(0);
+  });
+});
+
+describe("buildRelatorioTicketWhere", () => {
+  it("returns an empty filter with no params", () => {
+    expect(buildRelatorioTicketWhere({})).toEqual({});
+  });
+
+  it("filters by queue when queues are given", () => {
+    expect(buildRelatorioTicketWhere({ queues: ["1", "2"] })).toEqual({
+      queueId: { [Op.in]: ["1", "2"] }
+    });
+  });
+
+  it("ignores empty queue entries", () => {
+    expect(buildRelatorioTicketWhere({ queues: [""] })).toEqual({});
+  });
+
+  it('maps fromMe "true" to the boolean true', () => {
+    expect(buildRelatorioTicketWhere({ fromMe: "true" })).toEqual({ fromMe: true });
+  });
+
+  it('maps fromMe "false" to the boolean false (never dropped as truthy)', () => {
+    expect(buildRelatorioTicketWhere({ fromMe: "false" })).toEqual({ fromMe: false });
+  });
+
+  it("omits fromMe when undefined or an unexpected value", () => {
+    expect(buildRelatorioTicketWhere({ fromMe: undefined })).not.toHaveProperty("fromMe");
+    expect(buildRelatorioTicketWhere({ fromMe: "1" })).not.toHaveProperty("fromMe");
+  });
+
+  it('maps unread "true" to unreadMessages > 0', () => {
+    expect(buildRelatorioTicketWhere({ unread: "true" })).toEqual({
+      unreadMessages: { [Op.gt]: 0 }
+    });
+  });
+
+  it("omits unread for anything other than \"true\"", () => {
+    expect(buildRelatorioTicketWhere({ unread: "false" })).not.toHaveProperty(
+      "unreadMessages"
+    );
+  });
+
+  it("combines queues with fromMe and unread", () => {
+    expect(
+      buildRelatorioTicketWhere({ queues: ["7"], fromMe: "true", unread: "true" })
+    ).toEqual({
+      queueId: { [Op.in]: ["7"] },
+      fromMe: true,
+      unreadMessages: { [Op.gt]: 0 }
+    });
   });
 });

@@ -43,6 +43,8 @@ type RelatorioQuery = {
   usuario?: string;
   queues?: string[];
   status?: string;
+  fromMe?: string;
+  unread?: string;
   pageNumber: string;
 };
 
@@ -282,6 +284,8 @@ export const relatorio = async (req: Request, res: Response): Promise<Response> 
     usuario,
     queues,
     status,
+    fromMe,
+    unread,
   } = req.query as RelatorioQuery;
 
   const userId = req.user.id;
@@ -297,6 +301,8 @@ export const relatorio = async (req: Request, res: Response): Promise<Response> 
     usuario,
     queues,
     status,
+    fromMe,
+    unread,
     userId,
     profile,
     companyId,
