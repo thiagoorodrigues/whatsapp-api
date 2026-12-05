@@ -14,6 +14,7 @@ import ContactListItem from "./models/ContactListItem";
 import { isEmpty, isNil, isArray } from "lodash";
 import CampaignSetting from "./models/CampaignSetting";
 import CampaignShipping from "./models/CampaignShipping";
+import TicketTag from "./models/TicketTag";
 import { getChannel, numberAddress } from "./channels";
 import { campaignWindow } from "./helpers/campaignWindow";
 import { contentFromFile } from "./channels/media";
@@ -36,6 +37,12 @@ import {
   notReadyRetry
 } from "./services/CampaignService/campaignJobs";
 import { formatForCampaign } from "./helpers/Mustache";
+import {
+  mergeExcludedNumbers,
+  serializeExcludedNumbers,
+  deserializeExcludedNumbers
+} from "./services/CampaignService/audienceRules";
+import { cacheLayer } from "./libs/cache";
 import { ClosedAllOpenTickets } from "./services/WbotServices/wbotClosedTickets";
 import { companyRoom, notificationRoom, statusRoom, ticketRoom } from "./libs/socketRooms";
 import { processDueFollowUps } from "./services/FollowUpServices/FollowUpMonitor";
@@ -367,7 +374,164 @@ async function handleVerifyCampaigns(job) {
   }
 }
 
+// Numbers that received another campaign of this company inside the anti-flood
+// window, before this campaign's start. Empty set when the rule is off.
+async function getAntiFloodNumbers(campaign): Promise<Set<string>> {
+  const days = Number(campaign.antiFloodDays);
+  if (!days || days <= 0) {
+    return new Set<string>();
+  }
+
+  // Window anchored on the campaign's own start, fixed on scheduledAt so the
+  // set is identical when getCampaign runs at process time and again at
+  // finalize time. An anchor on `now` would drift and the campaign would never
+  // close. Falls back to campaignStart() only when there is no scheduledAt.
+  const start = campaign.scheduledAt
+    ? new Date(campaign.scheduledAt)
+    : campaignStart(campaign.scheduledAt);
+  const since = new Date(start.getTime() - days * 24 * 60 * 60 * 1000);
+
+  // CampaignShipping has no companyId; the JOIN with Campaign provides it.
+  const shippings = await CampaignShipping.findAll({
+    attributes: ["number"],
+    include: [
+      {
+        model: Campaign,
+        as: "campaign",
+        attributes: [],
+        required: true,
+        where: { companyId: campaign.companyId }
+      }
+    ],
+    where: {
+      campaignId: { [Op.ne]: campaign.id },
+      deliveredAt: { [Op.gte]: since, [Op.lt]: start }
+    }
+  });
+
+  return new Set(shippings.map(s => s.number));
+}
+
+// Numbers of contacts carrying any of the excluded tags, within this company.
+// Empty set when the rule is off.
+async function getTagExcludedNumbers(campaign): Promise<Set<string>> {
+  const tagIds = campaign.excludeTagIds;
+  if (!isArray(tagIds) || tagIds.length === 0) {
+    return new Set<string>();
+  }
+
+  const ticketTags = await TicketTag.findAll({
+    where: { tagId: { [Op.in]: tagIds } },
+    attributes: ["ticketId"]
+  });
+  const ticketIds = ticketTags.map(tt => tt.ticketId);
+  if (ticketIds.length === 0) {
+    return new Set<string>();
+  }
+
+  const tickets = await Ticket.findAll({
+    where: { id: { [Op.in]: ticketIds }, companyId: campaign.companyId },
+    attributes: ["contactId"]
+  });
+  const contactIds = tickets.map(t => t.contactId);
+  if (contactIds.length === 0) {
+    return new Set<string>();
+  }
+
+  const contacts = await Contact.findAll({
+    where: { id: { [Op.in]: contactIds } },
+    attributes: ["number"]
+  });
+
+  return new Set(contacts.map(c => c.number));
+}
+
+// Union of the numbers to exclude from this campaign (anti-flood + tags).
+async function getExcludedNumbers(campaign): Promise<Set<string>> {
+  const [antiFlood, tagged] = await Promise.all([
+    getAntiFloodNumbers(campaign),
+    getTagExcludedNumbers(campaign)
+  ]);
+  return mergeExcludedNumbers(antiFlood, tagged);
+}
+
+// The exclusion set (anti-flood JOIN + TicketTag→Ticket→Contact) is constant
+// for a campaign run: the window is anchored on the fixed scheduledAt and the
+// queries only look at shippings before that anchor. But getCampaign runs once
+// in handleProcessCampaign and then once per contact in handlePrepareContact
+// and handleDispatchCampaign (~2N+1 times), on the hottest path of the system.
+// So we compute it once and cache it in Redis for the whole run; the per-contact
+// calls read one cheap string instead of re-running the JOIN and the scans.
+const EXCLUDED_CACHE_PREFIX = "campaign-excluded";
+// Covers a full run with margin; the set is deterministic on scheduledAt, so a
+// restart inside the window just reuses it and a new run recomputes after TTL.
+const EXCLUDED_CACHE_TTL_SECONDS = 24 * 60 * 60;
+
+// Returns the exclusion set for a campaign, from Redis when present, computing
+// (and caching) it only on a miss. Redis being down never blocks a dispatch:
+// we fall back to computing directly. Returns null only when the campaign is
+// gone, so the caller can keep getCampaign's old base-not-found behaviour.
+async function resolveExcludedNumbers(id): Promise<Set<string> | null> {
+  const key = `${EXCLUDED_CACHE_PREFIX}:${id}`;
+
+  try {
+    const cached = await cacheLayer.get(key);
+    if (cached !== null && cached !== undefined) {
+      // Cache hit: no base findByPk and no exclusion queries this call.
+      return deserializeExcludedNumbers(cached);
+    }
+  } catch (err: any) {
+    // Redis unavailable: compute directly below instead of failing the run.
+    logger.warn(`getCampaign -> excluded cache read falhou: ${err.message}`);
+  }
+
+  // Light load, only the fields the audience rules need. The heavy include in
+  // getCampaign (contacts) stays untouched.
+  const base = await Campaign.findByPk(id, {
+    attributes: [
+      "id",
+      "antiFloodDays",
+      "excludeTagIds",
+      "scheduledAt",
+      "companyId",
+      "contactListId",
+      "whatsappId"
+    ]
+  });
+
+  if (!base) {
+    return null;
+  }
+
+  // Both rules off -> both helpers early-return empty with no extra query.
+  const excluded = await getExcludedNumbers(base);
+
+  try {
+    await cacheLayer.set(
+      key,
+      serializeExcludedNumbers(excluded),
+      "EX",
+      EXCLUDED_CACHE_TTL_SECONDS
+    );
+  } catch (err: any) {
+    // A failed cache write must not abort the dispatch; next call recomputes.
+    logger.warn(`getCampaign -> excluded cache write falhou: ${err.message}`);
+  }
+
+  return excluded;
+}
+
 async function getCampaign(id) {
+  const resolved = await resolveExcludedNumbers(id);
+  const excluded = resolved ?? new Set<string>();
+
+  // Default behaviour (no rules) stays exactly isWhatsappValid: true. The
+  // guard matters because Op.notIn: [] produces invalid SQL in Sequelize 5.
+  const contactsWhere: any = { isWhatsappValid: true };
+  if (excluded.size > 0) {
+    contactsWhere.number = { [Op.notIn]: [...excluded] };
+  }
+
   return await Campaign.findByPk(id, {
     include: [
       {
@@ -379,7 +543,7 @@ async function getCampaign(id) {
             model: ContactListItem,
             as: "contacts",
             attributes: ["id", "name", "number", "email", "isWhatsappValid"],
-            where: { isWhatsappValid: true }
+            where: contactsWhere
           }
         ]
       },

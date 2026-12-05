@@ -2,6 +2,7 @@ import AppError from "../../errors/AppError";
 import Campaign from "../../models/Campaign";
 import ContactList from "../../models/ContactList";
 import Whatsapp from "../../models/Whatsapp";
+import { validateAudienceRules } from "./validateAudienceRules";
 
 interface Data {
   id: number | string;
@@ -27,6 +28,8 @@ interface Data {
   confirmationMessage3?: string;
   confirmationMessage4?: string;
   confirmationMessage5?: string;
+  antiFloodDays?: number;
+  excludeTagIds?: number[];
 }
 
 const UpdateService = async (data: Data): Promise<Campaign> => {
@@ -44,6 +47,10 @@ const UpdateService = async (data: Data): Promise<Campaign> => {
       400
     );
   }
+
+  // The update controller does not forward companyId; the campaign's own
+  // company is authoritative and cannot change, so validate tags against it.
+  await validateAudienceRules({ ...data, companyId: record.companyId });
 
   if (
     data.scheduledAt != null &&
