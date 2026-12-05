@@ -95,6 +95,16 @@ class Campaign extends Model<Campaign> {
   @Column
   completedAt: Date;
 
+  // Audience segmentation (B1 PR1). Both optional, applied in getCampaign.
+  // antiFloodDays: null/0 = off; when > 0, excludes numbers that received
+  // another campaign of the company inside the window before the start.
+  @Column
+  antiFloodDays: number;
+
+  // excludeTagIds: Tag ids whose Contacts are excluded from this campaign.
+  @Column(DataType.JSONB)
+  excludeTagIds: number[];
+
   @CreatedAt
   createdAt: Date;
 

@@ -3,6 +3,7 @@ import AppError from "../../errors/AppError";
 import Campaign from "../../models/Campaign";
 import ContactList from "../../models/ContactList";
 import Whatsapp from "../../models/Whatsapp";
+import { validateAudienceRules } from "./validateAudienceRules";
 
 interface Data {
   name: string;
@@ -27,6 +28,8 @@ interface Data {
   confirmationMessage3?: string;
   confirmationMessage4?: string;
   confirmationMessage5?: string;
+  antiFloodDays?: number;
+  excludeTagIds?: number[];
 }
 
 const CreateService = async (data: Data): Promise<Campaign> => {
@@ -43,6 +46,8 @@ const CreateService = async (data: Data): Promise<Campaign> => {
   } catch (err: any) {
     throw new AppError(err.message);
   }
+
+  await validateAudienceRules(data);
 
   if (data.scheduledAt != null && data.scheduledAt != "") {
     data.status = "PROGRAMADA";
